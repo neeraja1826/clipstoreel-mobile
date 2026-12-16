@@ -1,0 +1,26 @@
+export const APP_THEME = {
+  colors: {
+    activeRose: "#e11d48",
+    activePurple: "#7c3aed",
+    activeAmber: "#d97706",
+    inactive: "#71717a",
+    tabBackground: "rgba(255, 255, 255, 0.96)",
+    tabBorder: "#e4e4e7",
+    premiumPurple: "#7c3aed",
+    premiumPurpleDark: "#6d28d9",
+    premiumAmber: "#d97706",
+    premiumBorder: "#e2e8f0",
+    premiumMuted: "#475569",
+    premiumNone: "#e11d48",
+    premiumNoneBackground: "#fff1f2",
+    premiumNoneBorder: "#fecdd3",
+  },
+  tabBar: {
+    height: 58,
+    paddingTop: 6,
+    labelSize: 10.5,
+    labelWeight: "700" as const,
+    iconPillWidth: 42,
+    iconPillHeight: 26,
+  },
+} as const;
