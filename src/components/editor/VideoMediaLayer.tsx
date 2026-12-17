@@ -23,6 +23,7 @@ type Props = {
       bottom: number;
       left: number;
     };
+
     radius?: number;
     cx?: number;
     cy?: number;
@@ -49,6 +50,13 @@ type Props = {
   wipeProgress?: number | null;
   cellRect?: number[];
 };
+
+function getVideoPlayerKey(player: object, uri: string): string {
+  const sharedObjectId = Reflect.get(player, "__expo_shared_object_id__");
+  return typeof sharedObjectId === "number"
+    ? `${uri}:${sharedObjectId}`
+    : uri;
+}
 
 export default function VideoMediaLayer({
   uri,
@@ -120,6 +128,7 @@ export default function VideoMediaLayer({
 
   return (
     <ExpoVideoMediaLayer
+      key={uri}
       uri={uri}
       playing={playing}
       muted={muted}
@@ -197,6 +206,7 @@ function ExpoVideoMediaLayer({
   return (
     <View style={styles.container}>
       <VideoView
+        key={getVideoPlayerKey(player, uri)}
         player={player}
         style={styles.video}
         contentFit="cover"

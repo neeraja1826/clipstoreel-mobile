@@ -32,6 +32,12 @@ import {
   type DraftListResponse,
 } from "../../services/drafts";
 import { getTemplates } from "../../services/templates";
+import {
+  formatInrFromPaise,
+  getBillingPlan,
+  getPackPricingBreakdown,
+  type BillingPlanResponse,
+} from "../../services/billing";
 import { useFocusedAutoRefresh } from "../../hooks/useFocusedAutoRefresh";
 import { BrandLogo } from "../../components/BrandLogo";
 import { UserAccountMenu } from "../../components/UserAccountMenu";
@@ -98,6 +104,8 @@ export default function DraftsScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [billingPlan, setBillingPlan] =
+    useState<BillingPlanResponse | null>(null);
 
   const { contextValue: revealContextValue, scrollProps: revealScrollProps } =
     useScrollRevealController();
@@ -113,6 +121,16 @@ export default function DraftsScreen() {
   }, []);
 
   useFocusedAutoRefresh(loadTemplateTitles);
+
+  const loadBillingPlan = useCallback(async () => {
+    try {
+      setBillingPlan(await getBillingPlan());
+    } catch {
+      setBillingPlan(null);
+    }
+  }, []);
+
+  useFocusedAutoRefresh(loadBillingPlan);
 
   const loadDrafts = useCallback(async () => {
     if (!user) {
@@ -159,6 +177,13 @@ export default function DraftsScreen() {
       setSigningIn(false);
     }
   };
+
+  const pack = billingPlan?.pack;
+  const breakdown = pack ? getPackPricingBreakdown(pack) : null;
+  const isCheckoutEnabled =
+    billingPlan?.proPackEnabled !== false &&
+    billingPlan?.checkoutEnabled !== false &&
+    Boolean(pack && breakdown);
 
   const handleDelete = (draftId: string, draftTitle: string) => {
     if (deletingId) return;
@@ -299,19 +324,32 @@ export default function DraftsScreen() {
                 </View>
 
                 <Text style={styles.proGateTitle}>
-                  Save Up to 2 Cloud Drafts
+                  Save Up to {pack?.draftSlots ?? "—"} Cloud Drafts
                 </Text>
 
-                <Text style={styles.proGateSub}>
-                  Upgrade to the one-time{" "}
-                  <Text style={styles.proGateBold}>₹500 Pro Pack</Text> to
-                  unlock 2 private cloud draft slots—plus 10 watermark-free
-                  exports, 3 bonus watermarked exports, and all Pro templates.
-                </Text>
+                {pack && breakdown ? (
+                  <Text style={styles.proGateSub}>
+                    Upgrade to the one-time{" "}
+                    <Text style={styles.proGateBold}>
+                      ₹{formatInrFromPaise(breakdown.totalPaise)} {pack.name}
+                    </Text>{" "}
+                    to unlock {pack.draftSlots} private cloud draft slots—plus{" "}
+                    {pack.cleanCreditsAdded} watermark-free exports,{" "}
+                    {pack.watermarkedCreditsReset} bonus watermarked exports,
+                    and all Pro templates.
+                  </Text>
+                ) : (
+                  <Text style={styles.proGateSub}>
+                    Loading the latest Pro Pack details…
+                  </Text>
+                )}
 
                 <View style={styles.proGateActions}>
                   <Pressable
-                    onPress={() => setShowUpgradeModal(true)}
+                    onPress={() => {
+                      if (isCheckoutEnabled) setShowUpgradeModal(true);
+                    }}
+                    disabled={!isCheckoutEnabled}
                     style={({ pressed }) => [
                       styles.proUpgradeBtnWrap,
                       pressed && styles.pressed,
@@ -325,7 +363,13 @@ export default function DraftsScreen() {
                     >
                       <Crown size={15} color="#ffffff" />
                       <Text style={styles.proUpgradeBtnText}>
-                        Upgrade to Pro — ₹500
+                        {isCheckoutEnabled && pack && breakdown
+                          ? `Upgrade to Pro — ₹${formatInrFromPaise(breakdown.totalPaise)}`
+                          : billingPlan?.proPackEnabled === false
+                            ? "Pro Pack Paused"
+                            : billingPlan?.checkoutEnabled === false
+                              ? "Online Payments Paused"
+                              : "Loading Pro Pack…"}
                       </Text>
                     </LinearGradient>
                   </Pressable>
@@ -549,7 +593,6 @@ export default function DraftsScreen() {
         onClose={() => setShowUpgradeModal(false)}
         reason="PRO_TEMPLATE_REQUIRED"
         onSuccess={() => {
-          setShowUpgradeModal(false);
           void refreshProfile();
           void loadDrafts();
         }}

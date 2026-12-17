@@ -10,7 +10,9 @@ import {
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import RazorpayCheckout from "react-native-razorpay";
+import RazorpayCheckout, {
+  type RazorpayErrorResponse,
+} from "react-native-razorpay";
 import { router } from "expo-router";
 import {
   ArrowRight,
@@ -48,6 +50,49 @@ interface UpgradeProModalProps {
   onSuccess?: (creditsAdded?: number) => void;
 }
 
+type CheckoutStage = "order" | "checkout" | "verification";
+
+function getPaymentErrorMessage(
+  error: unknown,
+  stage: CheckoutStage,
+): string {
+  const value = error as (RazorpayErrorResponse & {
+    message?: string;
+    error?: { description?: string; reason?: string };
+  }) | null;
+  const text = [
+    value?.description,
+    value?.reason,
+    value?.message,
+    value?.error?.description,
+    value?.error?.reason,
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  if (
+    text.includes("cancel") ||
+    text.includes("dismiss") ||
+    text.includes("closed by user")
+  ) {
+    return "Payment cancelled. No charge was made. You can retry safely.";
+  }
+  if (
+    text.includes("network") ||
+    text.includes("internet") ||
+    text.includes("timeout") ||
+    text.includes("connection") ||
+    text.includes("failed to fetch")
+  ) {
+    return "Network error. Check your internet connection and try again.";
+  }
+  if (stage === "verification") {
+    return "Payment verification failed. Contact support with your payment ID.";
+  }
+  if (stage === "checkout") {
+    return "Could not open Razorpay Checkout. Try again.";
+  }
+  return "Could not create the payment order. Try again.";
+}
+
 export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
   isOpen,
   onClose,
@@ -62,6 +107,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successBalance, setSuccessBalance] = useState<{
+    clean: number;
+    watermarked: number;
+  } | null>(null);
 
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [referralEnabled, setReferralEnabled] = useState(true);
@@ -85,11 +134,17 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setSuccessBalance(null);
       void loadData();
     }
   }, [isOpen, loadData]);
 
   const handleCloseWithFeedbackCheck = async () => {
+    if (checkingOut) return;
+    if (successBalance) {
+      onClose();
+      return;
+    }
     onClose();
 
     if (!session) return;
@@ -115,7 +170,12 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
       return;
     }
 
-    if (plan && !plan.razorpayConfigured) {
+    if (!isCheckoutEnabled) {
+      setError("Online payments are paused. Contact support for assistance.");
+      return;
+    }
+
+    if (!plan?.razorpayConfigured) {
       Alert.alert(
         "Billing Setup Pending",
         "Online payment checkout is being configured. Contact support@clipstoreel.com if you need immediate Pro credits.",
@@ -123,10 +183,12 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
       return;
     }
 
+    let stage: CheckoutStage = "order";
     setCheckingOut(true);
     setError(null);
     try {
       const order = await createProOrder(pack?.id || "pro");
+      stage = "checkout";
       const payment = await RazorpayCheckout.open({
         key: order.keyId,
         amount: order.amount,
@@ -146,28 +208,30 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
         },
       });
 
-      await verifyProPayment({
+      stage = "verification";
+      const verified = await verifyProPayment({
         razorpay_order_id: payment.razorpay_order_id,
         razorpay_payment_id: payment.razorpay_payment_id,
         razorpay_signature: payment.razorpay_signature,
       });
+      if (!verified.ok) {
+        throw new Error("Payment verification failed.");
+      }
 
       await refreshProfile();
-      const updated = await getProfile().catch(() => null);
-      if (updated?.profile) {
-        const prevCredits = profile?.clean_credits ?? 0;
-        const nextCredits = updated.profile.clean_credits ?? 0;
-        if (nextCredits > prevCredits) {
-          onSuccess?.(nextCredits - prevCredits);
-          onClose();
-          return;
-        }
-      }
       await loadData();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not open checkout.",
+      const prevCredits = profile?.clean_credits ?? 0;
+      const creditsAdded = Math.max(
+        0,
+        verified.cleanCredits - prevCredits,
       );
+      setSuccessBalance({
+        clean: verified.cleanCredits,
+        watermarked: verified.watermarkedCredits,
+      });
+      onSuccess?.(creditsAdded);
+    } catch (err) {
+      setError(getPaymentErrorMessage(err, stage));
     } finally {
       setCheckingOut(false);
     }
@@ -175,6 +239,8 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
 
   const pack = plan?.pack;
   const breakdown = pack ? getPackPricingBreakdown(pack) : null;
+  const isCheckoutEnabled =
+    plan?.proPackEnabled !== false && plan?.checkoutEnabled !== false;
   const isPro = Boolean(
     profile && profile.plan_tier && profile.plan_tier !== "basic",
   );
@@ -182,14 +248,18 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
   const watermarkedCredits = profile?.watermarked_credits ?? 0;
 
   const headline =
-    reason === "TOPUP" || isPro
+    successBalance
+      ? "You're Now a Pro Creator!"
+      : reason === "TOPUP" || isPro
       ? "Top Up Export Credits"
       : reason === "PRO_TEMPLATE_REQUIRED"
         ? "Unlock Pro Templates"
         : "Out of Export Credits";
 
   const subhead =
-    reason === "TOPUP" || isPro
+    successBalance
+      ? "Your watermark-free exports and Pro features are ready."
+      : reason === "TOPUP" || isPro
       ? "Add 10 more watermark-free Pro exports. Never expires."
       : reason === "PRO_TEMPLATE_REQUIRED"
         ? "Upgrade to Clips to Reel Pro to unlock all premium transitions, audio presets & clean MP4 exports."
@@ -243,7 +313,36 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
               contentContainerStyle={styles.body}
               showsVerticalScrollIndicator={false}
             >
-              {loading ? (
+              {successBalance ? (
+                <View style={styles.successWrap}>
+                  <View style={styles.successIcon}>
+                    <Crown size={30} color="#0f172a" fill="#0f172a" />
+                  </View>
+                  <Text style={styles.successTitle}>
+                    {pack?.name || "Pro Pack"} Activated!
+                  </Text>
+                  <Text style={styles.successText}>
+                    Your balance is now{" "}
+                    <Text style={styles.successClean}>
+                      {successBalance.clean} watermark-free exports
+                    </Text>
+                    {" "}+{" "}
+                    <Text style={styles.successWatermarked}>
+                      {successBalance.watermarked} bonus watermarked exports
+                    </Text>
+                    .
+                  </Text>
+                  <Pressable
+                    onPress={onClose}
+                    style={({ pressed }) => [
+                      styles.successButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.successButtonText}>Continue</Text>
+                  </Pressable>
+                </View>
+              ) : loading ? (
                 <View style={styles.loadingWrap}>
                   <ActivityIndicator size="large" color="#f59e0b" />
                   <Text style={styles.loadingText}>Loading pack details...</Text>
@@ -257,6 +356,26 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
                 </View>
               ) : pack && breakdown ? (
                 <>
+                  {!isCheckoutEnabled && (
+                    <View style={styles.pausedBox}>
+                      <Sparkles size={16} color="#7c3aed" />
+                      <Text style={styles.pausedText}>
+                        Pro Pack online payments are paused right now. Contact
+                        support if you need extra credits.
+                      </Text>
+                    </View>
+                  )}
+
+                  {isCheckoutEnabled && !plan?.razorpayConfigured && (
+                    <View style={styles.setupBox}>
+                      <Sparkles size={16} color="#d97706" />
+                      <Text style={styles.setupText}>
+                        Online payment checkout is being configured. Contact
+                        support if you need immediate Pro credits.
+                      </Text>
+                    </View>
+                  )}
+
                   {/* Pricing Card */}
                   <View style={styles.priceCard}>
                     {breakdown.hasStrikeOff && (
@@ -370,36 +489,51 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
                   )}
 
                   {/* CTA Button */}
-                  <Pressable
-                    onPress={handleBuyPack}
-                    disabled={checkingOut}
-                    style={({ pressed }) => [
-                      styles.ctaWrap,
-                      pressed && styles.pressed,
-                      checkingOut && styles.disabled,
-                    ]}
-                  >
-                    <LinearGradient
-                      colors={["#f59e0b", "#ea580c"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.ctaGradient}
+                  {isCheckoutEnabled ? (
+                    <Pressable
+                      onPress={handleBuyPack}
+                      disabled={
+                        checkingOut || !plan?.razorpayConfigured
+                      }
+                      style={({ pressed }) => [
+                        styles.ctaWrap,
+                        pressed && styles.pressed,
+                        (checkingOut || !plan?.razorpayConfigured) &&
+                          styles.disabled,
+                      ]}
                     >
-                      {checkingOut ? (
-                        <ActivityIndicator size="small" color="#ffffff" />
-                      ) : (
-                        <>
-                          <Crown size={17} color="#ffffff" />
-                          <Text style={styles.ctaText}>
-                            {!session
-                              ? "Sign In to Upgrade"
-                              : `Unlock Pro — ₹${formatInrFromPaise(breakdown.totalPaise)}`}
-                          </Text>
-                          <ArrowRight size={16} color="#ffffff" />
-                        </>
-                      )}
-                    </LinearGradient>
-                  </Pressable>
+                      <LinearGradient
+                        colors={["#f59e0b", "#ea580c"]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 0 }}
+                        style={styles.ctaGradient}
+                      >
+                        {checkingOut ? (
+                          <ActivityIndicator size="small" color="#ffffff" />
+                        ) : (
+                          <>
+                            <Crown size={17} color="#ffffff" />
+                            <Text style={styles.ctaText}>
+                              {!session
+                                ? "Sign In to Upgrade"
+                                : `Unlock Pro — ₹${formatInrFromPaise(breakdown.totalPaise)}`}
+                            </Text>
+                            <ArrowRight size={16} color="#ffffff" />
+                          </>
+                        )}
+                      </LinearGradient>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={onClose}
+                      style={({ pressed }) => [
+                        styles.pausedButton,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.pausedButtonText}>Got It</Text>
+                    </Pressable>
+                  )}
 
                   {/* Invite option */}
                   {session && (
@@ -531,6 +665,99 @@ const styles = StyleSheet.create({
   body: {
     padding: 20,
     gap: 14,
+  },
+  successWrap: {
+    alignItems: "center",
+    paddingVertical: 20,
+    gap: 12,
+  },
+  successIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: "#fbbf24",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+  },
+  successTitle: {
+    fontSize: 20,
+    fontWeight: "900",
+    color: "#0f172a",
+    textAlign: "center",
+  },
+  successText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: "#475569",
+    textAlign: "center",
+  },
+  successClean: {
+    color: "#047857",
+    fontWeight: "800",
+  },
+  successWatermarked: {
+    color: "#b45309",
+    fontWeight: "800",
+  },
+  successButton: {
+    marginTop: 4,
+    width: "100%",
+    backgroundColor: "#0f172a",
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  successButtonText: {
+    color: "#ffffff",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  pausedBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#f5f3ff",
+    borderWidth: 1,
+    borderColor: "#ddd6fe",
+    borderRadius: 12,
+    padding: 12,
+  },
+  pausedText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#5b21b6",
+    fontWeight: "600",
+  },
+  setupBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+    borderRadius: 12,
+    padding: 12,
+  },
+  setupText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#92400e",
+    fontWeight: "600",
+  },
+  pausedButton: {
+    backgroundColor: "#0f172a",
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  pausedButtonText: {
+    color: "#ffffff",
+    fontSize: 14,
+    fontWeight: "800",
   },
   loadingWrap: {
     paddingVertical: 32,

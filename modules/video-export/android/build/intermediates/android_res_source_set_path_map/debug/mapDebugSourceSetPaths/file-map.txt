@@ -1,9 +1,0 @@
-expo.modules.mymodule.video-export-pngs-0 E:\clipstoreel\ctrm\modules\video-export\android\build\generated\res\pngs\debug
-expo.modules.mymodule.video-export-updated_navigation_xml-1 E:\clipstoreel\ctrm\modules\video-export\android\build\generated\updated_navigation_xml\debug
-expo.modules.mymodule.video-export-mergeDebugResources-2 E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\incremental\debug\mergeDebugResources\merged.dir
-expo.modules.mymodule.video-export-mergeDebugResources-3 E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\incremental\debug\mergeDebugResources\stripped.dir
-expo.modules.mymodule.video-export-debug-4 E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\merged_res\debug\mergeDebugResources
-expo.modules.mymodule.video-export-debug-5 E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\packaged_res\debug\packageDebugResources
-expo.modules.mymodule.video-export-debug-6 E:\clipstoreel\ctrm\modules\video-export\android\src\debug\res
-expo.modules.mymodule.video-export-main-7 E:\clipstoreel\ctrm\modules\video-export\android\src\main\res
-gradleHome-0 C:\Users\Admin\.gradle

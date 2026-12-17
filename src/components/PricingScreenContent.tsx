@@ -45,7 +45,6 @@ import { BrandLogo } from "./BrandLogo";
 import { UserAccountMenu } from "./UserAccountMenu";
 import { UpgradeProModal } from "./UpgradeProModal";
 import { UpgradeFeedbackModal } from "./UpgradeFeedbackModal";
-import { ProWelcomeCelebrationModal } from "./ProWelcomeCelebrationModal";
 
 interface PricingScreenContentProps {
   isTab?: boolean;
@@ -72,8 +71,6 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [referralEnabled, setReferralEnabled] = useState(true);
-  const [showProCelebration, setShowProCelebration] = useState(false);
-  const [celebrationCredits, setCelebrationCredits] = useState(10);
 
   const loadPricing = useCallback(async () => {
     try {
@@ -134,6 +131,10 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
   const pack = plan?.pack;
   const breakdown = pack ? getPackPricingBreakdown(pack) : null;
   const isProPackEnabled = plan?.proPackEnabled !== false && Boolean(pack);
+  const isCheckoutEnabled =
+    isProPackEnabled && plan?.checkoutEnabled !== false;
+  const isRazorpayConfigured = plan?.razorpayConfigured !== false;
+  const canPurchase = isCheckoutEnabled && isRazorpayConfigured;
   const planTier = profile?.plan_tier || "basic";
   const isPaid = Boolean(profile && planTier !== "basic");
   const isAdmin = profile?.role === "admin";
@@ -355,33 +356,44 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
             </View>
 
             <View style={styles.proCtaBlock}>
-              <Pressable
-                onPress={() => {
-                  if (!session) {
-                    router.push("/(auth)/login");
-                    return;
-                  }
-                  setShowUpgradeModal(true);
-                }}
-                style={({ pressed }) => [
-                  styles.buyBtnWrap,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <LinearGradient
-                  colors={["#fbbf24", "#f97316", "#f43f5e"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.buyBtnGradient}
+              {canPurchase ? (
+                <Pressable
+                  onPress={() => {
+                    if (!session) {
+                      router.push("/(auth)/login");
+                      return;
+                    }
+                    setShowUpgradeModal(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.buyBtnWrap,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Crown size={16} color="#ffffff" />
-                  <Text style={styles.buyBtnText}>
-                    {isPaid
-                      ? `Top Up +${pack.cleanCreditsAdded} Clean Exports — ₹${formatInrFromPaise(breakdown.totalPaise)}`
-                      : `Upgrade to Pro — ₹${formatInrFromPaise(breakdown.totalPaise)}`}
+                  <LinearGradient
+                    colors={["#fbbf24", "#f97316", "#f43f5e"]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.buyBtnGradient}
+                  >
+                    <Crown size={16} color="#ffffff" />
+                    <Text style={styles.buyBtnText}>
+                      {isPaid
+                        ? `Top Up +${pack.cleanCreditsAdded} Clean Exports — ₹${formatInrFromPaise(breakdown.totalPaise)}`
+                        : `Upgrade to Pro — ₹${formatInrFromPaise(breakdown.totalPaise)}`}
+                    </Text>
+                  </LinearGradient>
+                </Pressable>
+              ) : (
+                <View style={styles.checkoutPausedBox}>
+                  <Sparkles size={15} color="#f59e0b" />
+                  <Text style={styles.checkoutPausedText}>
+                    {isCheckoutEnabled
+                      ? "Razorpay checkout is being configured. Contact support for assistance."
+                      : "Online payments are paused right now. Contact support for assistance."}
                   </Text>
-                </LinearGradient>
-              </Pressable>
+                </View>
+              )}
 
               {breakdown.hasGst && (
                 <Text style={styles.proGstTotal}>
@@ -392,12 +404,14 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
                 </Text>
               )}
 
-              <View style={styles.razorpayTrustRow}>
-                <ShieldCheck size={13} color="#34d399" />
-                <Text style={styles.razorpayTrustText}>
-                  Secured by Razorpay • Instant activation
-                </Text>
-              </View>
+              {canPurchase && (
+                <View style={styles.razorpayTrustRow}>
+                  <ShieldCheck size={13} color="#34d399" />
+                  <Text style={styles.razorpayTrustText}>
+                    Secured by Razorpay • Instant activation
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -672,10 +686,7 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
         isOpen={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
         reason={isPaid ? "TOPUP" : "PRO_TEMPLATE_REQUIRED"}
-        onSuccess={(added) => {
-          setShowUpgradeModal(false);
-          setCelebrationCredits(added ?? pack?.cleanCreditsAdded ?? 10);
-          setShowProCelebration(true);
+        onSuccess={() => {
           void refreshProfile();
           void loadPricing();
         }}
@@ -692,12 +703,6 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
         onOpenInviteModal={openInviteModal}
       />
 
-      <ProWelcomeCelebrationModal
-        isOpen={showProCelebration}
-        onClose={() => setShowProCelebration(false)}
-        creditsAdded={celebrationCredits}
-        draftSlots={pack?.draftSlots ?? 2}
-      />
     </SafeAreaView>
   );
 };
@@ -1041,6 +1046,24 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingVertical: 13,
     paddingHorizontal: 14,
+  },
+  checkoutPausedBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+    borderRadius: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  checkoutPausedText: {
+    flex: 1,
+    fontSize: 11,
+    lineHeight: 16,
+    color: "#92400e",
+    fontWeight: "600",
   },
   buyBtnText: {
     fontSize: 13,
