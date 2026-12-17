@@ -151,6 +151,16 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
         glView.requestRender()
     }
 
+    fun setClipPath(config: Map<String, Any?>?) {
+        renderer.setClipPath(config)
+        glView.requestRender()
+    }
+
+    fun setObjectPosition(values: List<Double>?) {
+        renderer.setObjectPosition(values)
+        glView.requestRender()
+    }
+
     fun setFilterType(value: String?) {
         renderer.setFilterType(value)
         glView.requestRender()
@@ -437,12 +447,77 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
         @Volatile private var borderColor = floatArrayOf(1f, 1f, 1f, 0.35f)
         @Volatile private var wipeProgress = -1f
         @Volatile private var cellRect = floatArrayOf(0f, 0f, 1f, 1f)
+        @Volatile private var clipType = 0
+        @Volatile private var clipRect = floatArrayOf(0f, 0f, 1f, 1f)
+        @Volatile private var clipCircle = floatArrayOf(0.5f, 0.5f, 1f)
+        @Volatile private var clipPoints = FloatArray(32)
+        @Volatile private var clipPointCount = 0
+        @Volatile private var cropOffset = floatArrayOf(0f, 0f)
 
         fun setColorMatrix(values: List<Double>?) {
             colorMatrix = if (values?.size == 20) {
                 FloatArray(20) { values[it].toFloat() }
             } else {
                 identityColorMatrix()
+            }
+        }
+
+        fun setClipPath(config: Map<String, Any?>?) {
+            clipType = 0
+            if (config == null) return
+            when (config["type"] as? String) {
+                "polygon" -> {
+                    val points = config["points"] as? List<*> ?: return
+                    val parsed = FloatArray(32)
+                    var count = 0
+                    for (point in points) {
+                        val pair = point as? List<*> ?: continue
+                        if (pair.size != 2) continue
+                        val x = (pair[0] as? Number)?.toFloat() ?: continue
+                        val y = (pair[1] as? Number)?.toFloat() ?: continue
+                        if (count >= 16) break
+                        parsed[count * 2] = x / 100f
+                        parsed[count * 2 + 1] = y / 100f
+                        count += 1
+                    }
+                    if (count >= 3) {
+                        clipType = 1
+                        clipPoints = parsed
+                        clipPointCount = count
+                    }
+                }
+                "rect" -> {
+                    val inset = config["inset"] as? Map<*, *> ?: return
+                    val top = (inset["top"] as? Number)?.toFloat() ?: return
+                    val right = (inset["right"] as? Number)?.toFloat() ?: return
+                    val bottom = (inset["bottom"] as? Number)?.toFloat() ?: return
+                    val left = (inset["left"] as? Number)?.toFloat() ?: return
+                    clipType = 2
+                    clipRect = floatArrayOf(
+                        left / 100f,
+                        top / 100f,
+                        right / 100f,
+                        bottom / 100f,
+                    )
+                }
+                "circle" -> {
+                    val radius = (config["radius"] as? Number)?.toFloat() ?: return
+                    val cx = (config["cx"] as? Number)?.toFloat() ?: 50f
+                    val cy = (config["cy"] as? Number)?.toFloat() ?: 50f
+                    clipType = 3
+                    clipCircle = floatArrayOf(cx / 100f, cy / 100f, radius)
+                }
+            }
+        }
+
+        fun setObjectPosition(values: List<Double>?) {
+            cropOffset = if (values?.size == 2) {
+                floatArrayOf(
+                    values[0].toFloat() - 0.5f,
+                    values[1].toFloat() - 0.5f,
+                )
+            } else {
+                floatArrayOf(0f, 0f)
             }
         }
 
@@ -523,6 +598,7 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                 attribute vec2 aTextureCoord;
                 uniform mat4 uTextureMatrix;
                 uniform vec2 uCrop;
+                uniform vec2 uCropOffset;
                 uniform float uRotation;
                 varying vec2 vTextureCoord;
                 varying vec2 vPosition;
@@ -537,7 +613,10 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                     } else if (uRotation > 2.5) {
                         oriented = vec2(1.0 - oriented.y, oriented.x);
                     }
-                    vec2 cropped = (oriented - vec2(0.5)) * uCrop + vec2(0.5);
+                    vec2 cropped =
+                        (oriented - vec2(0.5)) * uCrop +
+                        vec2(0.5) +
+                        uCropOffset * (vec2(1.0) - uCrop);
                     vTextureCoord = (uTextureMatrix * vec4(cropped, 0.0, 1.0)).xy;
                     vPosition = vec2(
                         (aPosition.x + 1.0) * 0.5,
@@ -572,6 +651,11 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                 uniform float uFlashOpacity;
                 uniform float uEndFadeOpacity;
                 uniform float uOpacity;
+                uniform int uClipType;
+                uniform vec4 uClipRect;
+                uniform vec3 uClipCircle;
+                uniform vec2 uClipPoints[16];
+                uniform int uClipPointCount;
                 varying vec2 vTextureCoord;
                 varying vec2 vPosition;
 
@@ -599,6 +683,52 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                     return uColorMatrix * color + uColorOffset;
                 }
 
+                vec2 clipPoint(int index) {
+                    if (index == 0) return uClipPoints[0];
+                    if (index == 1) return uClipPoints[1];
+                    if (index == 2) return uClipPoints[2];
+                    if (index == 3) return uClipPoints[3];
+                    if (index == 4) return uClipPoints[4];
+                    if (index == 5) return uClipPoints[5];
+                    if (index == 6) return uClipPoints[6];
+                    if (index == 7) return uClipPoints[7];
+                    if (index == 8) return uClipPoints[8];
+                    if (index == 9) return uClipPoints[9];
+                    if (index == 10) return uClipPoints[10];
+                    if (index == 11) return uClipPoints[11];
+                    if (index == 12) return uClipPoints[12];
+                    if (index == 13) return uClipPoints[13];
+                    if (index == 14) return uClipPoints[14];
+                    return uClipPoints[15];
+                }
+
+                bool pointInPolygon(vec2 point) {
+                    bool inside = false;
+                    for (int i = 0; i < 16; i++) {
+                        if (i >= uClipPointCount) {
+                            break;
+                        }
+                        int next = i + 1;
+                        if (next >= uClipPointCount) {
+                            next = 0;
+                        }
+                        vec2 a = clipPoint(i);
+                        vec2 b = clipPoint(next);
+                        if (
+                            (a.y > point.y) != (b.y > point.y) &&
+                            point.x < (
+                                (b.x - a.x) *
+                                (point.y - a.y) /
+                                (b.y - a.y) +
+                                a.x
+                            )
+                        ) {
+                            inside = !inside;
+                        }
+                    }
+                    return inside;
+                }
+
                 vec4 auraAt(float radius) {
                     if (uAuraType == 1) {
                         float amount = clamp((radius - 0.35) / 0.65, 0.0, 1.0);
@@ -619,6 +749,33 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                 }
 
                 void main() {
+                    if (uClipType == 1 && !pointInPolygon(vPosition)) {
+                        discard;
+                    }
+                    if (
+                        uClipType == 2 &&
+                        (
+                            vPosition.x < uClipRect.x ||
+                            vPosition.x > 1.0 - uClipRect.z ||
+                            vPosition.y < uClipRect.y ||
+                            vPosition.y > 1.0 - uClipRect.w
+                        )
+                    ) {
+                        discard;
+                    }
+                    if (uClipType == 3) {
+                        vec2 circlePosition =
+                            uClipCircle.xy * uFrameSize;
+                        float circleRadius =
+                            uClipCircle.z * 0.01 *
+                            min(uFrameSize.x, uFrameSize.y);
+                        if (
+                            length(vPosition * uFrameSize - circlePosition) >
+                            circleRadius
+                        ) {
+                            discard;
+                        }
+                    }
                     if (uWipeEnabled == 1) {
                         vec2 framePosition =
                             uCellRect.xy + vPosition * uCellRect.zw;
@@ -817,6 +974,40 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                 crop,
                 0,
             )
+            GLES20.glUniform2fv(
+                GLES20.glGetUniformLocation(program, "uCropOffset"),
+                1,
+                cropOffset,
+                0,
+            )
+            GLES20.glUniform1i(
+                GLES20.glGetUniformLocation(program, "uClipType"),
+                clipType,
+            )
+            GLES20.glUniform4fv(
+                GLES20.glGetUniformLocation(program, "uClipRect"),
+                1,
+                clipRect,
+                0,
+            )
+            GLES20.glUniform3fv(
+                GLES20.glGetUniformLocation(program, "uClipCircle"),
+                1,
+                clipCircle,
+                0,
+            )
+            GLES20.glUniform1i(
+                GLES20.glGetUniformLocation(program, "uClipPointCount"),
+                clipPointCount,
+            )
+            if (clipPointCount > 0) {
+                GLES20.glUniform2fv(
+                    GLES20.glGetUniformLocation(program, "uClipPoints"),
+                    clipPointCount,
+                    clipPoints,
+                    0,
+                )
+            }
 
             val matrix = colorMatrix
             val matrixColumnMajor = floatArrayOf(

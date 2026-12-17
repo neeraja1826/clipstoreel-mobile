@@ -116,9 +116,10 @@ import {
   type DraftLimitItem,
 } from "../../services/drafts";
 import type {
+  AnyTemplateSpec,
   TemplateItem,
-  TemplateSpecV1,
 } from "../../types/template";
+import { getTemplateMediaSlotIndices } from "../../engine/templateSpecV2";
 
 type OutroTransitionType =
   | "cut"
@@ -214,7 +215,7 @@ export default function TemplateEditorScreen() {
   const resolvedDraftId = draftId ?? draft;
 
   const [template, setTemplate] = useState<TemplateItem | null>(null);
-  const [spec, setSpec] = useState<TemplateSpecV1 | null>(null);
+  const [spec, setSpec] = useState<AnyTemplateSpec | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);
@@ -402,7 +403,9 @@ export default function TemplateEditorScreen() {
               )
             : [];
           const restoredSlots = buildEditorSlots(
-            response.spec.cuts,
+            getTemplateMediaSlotIndices(response.spec).map((slotIndex) => ({
+              slotIndex,
+            })),
             response.template.maxSlots,
           );
 
@@ -529,7 +532,10 @@ export default function TemplateEditorScreen() {
 
     if (!draftRestoredRef.current) {
       setEditorSlots(
-        buildEditorSlots(spec.cuts, template.maxSlots)
+        buildEditorSlots(
+          getTemplateMediaSlotIndices(spec).map((slotIndex) => ({ slotIndex })),
+          template.maxSlots,
+        )
       );
     }
     setCommittedMediaUris(
@@ -853,7 +859,7 @@ export default function TemplateEditorScreen() {
       const resOpt =
         RESOLUTION_OPTIONS.find((r) => r.id === selectedResolution) ??
         RESOLUTION_OPTIONS[1];
-      const exportSpec: TemplateSpecV1 = {
+      const exportSpec: AnyTemplateSpec = {
         ...spec,
         width: resOpt.width,
         height: resOpt.height,
@@ -887,6 +893,7 @@ export default function TemplateEditorScreen() {
         mediaUris: exportMediaUris,
         mediaTypes: exportMediaTypes,
         mediaTrimRanges: exportMediaTrimRanges,
+        textValues,
         onProgress: setExportProgress,
         onJobCreated: setExportJobId,
       });

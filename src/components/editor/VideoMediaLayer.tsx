@@ -14,6 +14,20 @@ type Props = {
   trimStartSeconds?: number;
   trimEndSeconds?: number;
   filterMatrix?: number[];
+  clipPath?: {
+    type: "polygon" | "rect" | "circle";
+    points?: number[][];
+    inset?: {
+      top: number;
+      right: number;
+      bottom: number;
+      left: number;
+    };
+    radius?: number;
+    cx?: number;
+    cy?: number;
+  } | null;
+  objectPosition?: [number, number];
   filterType?: string;
   blur?: number;
   opacity?: number;
@@ -46,6 +60,8 @@ export default function VideoMediaLayer({
   trimStartSeconds = 0,
   trimEndSeconds,
   filterMatrix,
+  clipPath,
+  objectPosition,
   filterType,
   blur = 0,
   opacity = 1,
@@ -75,6 +91,8 @@ export default function VideoMediaLayer({
         trimStartSeconds={trimStartSeconds}
         trimEndSeconds={trimEndSeconds}
         filterMatrix={filterMatrix ?? []}
+        clipPath={clipPath}
+        objectPosition={objectPosition}
         filterType={filterType}
         blur={blur}
         opacity={opacity}

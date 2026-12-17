@@ -17,6 +17,7 @@ import {
 } from "lucide-react-native";
 
 import type { TemplateSpecV1 } from "../../engine/templateSpec";
+import type { AnyTemplateSpec } from "../../engine/templateSpecV2";
 import {
   getFrameState,
   getPreviousCutState,
@@ -32,8 +33,16 @@ import FrameRenderer from "./FrameRenderer";
 import OutroPreview, { type OutroStyle } from "./OutroPreview";
 import VideoMediaLayer from "./VideoMediaLayer";
 import { FilteredVideoView } from "../../../modules/video-export/src";
+import LayerFrameRendererV2 from "./LayerFrameRendererV2";
 
 type MediaKind = "image" | "video";
+
+function getHexWithAlpha(hex: string, opacity: number): string {
+  const alpha = Math.round(Math.max(0, Math.min(1, opacity)) * 255)
+    .toString(16)
+    .padStart(2, "0");
+  return `${hex}${alpha}`;
+}
 
 export type { OutroStyle };
 
@@ -56,7 +65,7 @@ type OutroPreviewData = {
 };
 
 type Props = {
-  spec: TemplateSpecV1;
+  spec: AnyTemplateSpec;
   mediaUris: (string | null)[];
   mediaTypes: MediaKind[];
   mediaTrimRanges?: (VideoTrimRange | null)[];
@@ -447,21 +456,23 @@ export default function TemplatePreview({
   const nativeVideoRendererEnabled =
     Platform.OS === "android" && FilteredVideoView !== null;
 
+  const v1Spec = spec.schemaVersion === 1 ? spec : null;
   const state = useMemo(
-    () => getFrameState(spec, frame),
-    [spec, frame],
+    () => v1Spec ? getFrameState(v1Spec, frame) : null,
+    [v1Spec, frame],
   );
   const previousState = useMemo(
     () =>
-      state?.cut.transitionIn === "diagonal-wipe"
-        ? getPreviousCutState(spec, state.cutIndex)
+      v1Spec && state?.cut.transitionIn === "diagonal-wipe"
+        ? getPreviousCutState(v1Spec, state.cutIndex)
         : null,
-    [spec, state],
+    [v1Spec, state],
   );
 const timelineDurationFrames =
   spec.baseDurationFrames +
   (outroStyle !== "none" ? OUTRO_DURATION_FRAMES : 0);
   const activeCells = useMemo(() => {
+    if (!v1Spec) return [];
     if (!state) return [];
 
     return getLayoutCells(
@@ -471,23 +482,23 @@ const timelineDurationFrames =
       spec.width,
       spec.height
     );
-  }, [state, spec.width, spec.height]);
+  }, [state, v1Spec]);
   const previousCells = useMemo(
     () =>
-      previousState
+      previousState && v1Spec
         ? getLayoutCells(
             previousState.cut.layout,
             previousState.cut.slotIndex,
             previousState.cut.extraSlotIndices ?? [],
-            spec.width,
-            spec.height,
+            v1Spec.width,
+            v1Spec.height,
           )
         : [],
-    [previousState, spec.height, spec.width],
+    [previousState, v1Spec],
   );
   const videoFilterMatrix = useMemo(
     () =>
-      state
+      state && v1Spec
         ? getFilterMatrixForFrame(
             state.cut.filter,
             state.localFrame,
@@ -507,6 +518,50 @@ const timelineDurationFrames =
           ),
         )
       : 0;
+  const watermarkLayout = EXPORT_CONTRACT.watermark.layout;
+  const watermarkScaleX = frameSize.width / watermarkLayout.referenceWidth;
+  const watermarkScaleY = frameSize.height / watermarkLayout.referenceHeight;
+  const watermarkStyle = {
+    top: watermarkLayout.margin * watermarkScaleX,
+    right: watermarkLayout.margin * watermarkScaleX,
+    width: watermarkLayout.width * watermarkScaleX,
+    height: watermarkLayout.height * watermarkScaleY,
+    borderRadius: watermarkLayout.cornerRadius * watermarkScaleX,
+    backgroundColor: getHexWithAlpha(
+      watermarkLayout.backgroundColor,
+      watermarkLayout.backgroundOpacity,
+    ),
+  };
+  const watermarkTitleStyle = {
+    position: "absolute" as const,
+    left: watermarkLayout.horizontalPadding * watermarkScaleX,
+    top:
+      watermarkLayout.titleBaseline * watermarkScaleY -
+      watermarkLayout.titleFontSize * watermarkScaleX * 0.9,
+    fontSize: watermarkLayout.titleFontSize * watermarkScaleX,
+    lineHeight: watermarkLayout.titleFontSize * watermarkScaleX,
+    fontWeight: String(watermarkLayout.titleFontWeight) as "900",
+    letterSpacing:
+      watermarkLayout.titleLetterSpacing * watermarkScaleX,
+    color: getHexWithAlpha(
+      watermarkLayout.textColor,
+      watermarkLayout.titleOpacity,
+    ),
+  };
+  const watermarkSubtitleStyle = {
+    position: "absolute" as const,
+    left: watermarkLayout.horizontalPadding * watermarkScaleX,
+    top:
+      watermarkLayout.subtitleBaseline * watermarkScaleY -
+      watermarkLayout.subtitleFontSize * watermarkScaleX * 0.9,
+    fontSize: watermarkLayout.subtitleFontSize * watermarkScaleX,
+    lineHeight: watermarkLayout.subtitleFontSize * watermarkScaleX,
+    fontWeight: String(watermarkLayout.subtitleFontWeight) as "600",
+    color: getHexWithAlpha(
+      watermarkLayout.textColor,
+      watermarkLayout.subtitleOpacity,
+    ),
+  };
   const videoTransform = useMemo(() => {
     return getVideoTransform(
       state,
@@ -527,7 +582,7 @@ const timelineDurationFrames =
   );
   const previousVideoFilterMatrix = useMemo(
     () =>
-      previousState
+      previousState && v1Spec
         ? getFilterMatrixForFrame(
             previousState.cut.filter,
             previousState.localFrame,
@@ -766,14 +821,29 @@ if (isOutroPlaying) {
         );
       }}
     >
-      <Canvas style={StyleSheet.absoluteFill}>
-        <FrameRenderer
-          spec={spec}
-          mediaUris={mediaUris}
-          mediaTypes={mediaTypes}
-          frame={frame}
-        />
-      </Canvas>
+      {spec.schemaVersion === 1 ? (
+        <Canvas style={StyleSheet.absoluteFill}>
+          <FrameRenderer
+            spec={spec}
+            mediaUris={mediaUris}
+            mediaTypes={mediaTypes}
+            frame={frame}
+          />
+        </Canvas>
+      ) : (
+        <>
+          <LayerFrameRendererV2
+            spec={spec}
+            frame={frame}
+            mediaUris={mediaUris}
+            mediaTypes={mediaTypes}
+            mediaTrimRanges={mediaTrimRanges}
+            textValues={textValues}
+            playing={playing && !isOutroPlaying}
+            seekToken={String(seekRequestId)}
+          />
+        </>
+      )}
 
       {previousState && (
         <View
@@ -939,11 +1009,13 @@ if (isOutroPlaying) {
         </View>
       )}
 
-      <TextOverlayLayer
-        spec={spec}
-        frame={frame}
-        textValues={textValues}
-      />
+      {spec.schemaVersion === 1 && (
+        <TextOverlayLayer
+          spec={spec}
+          frame={frame}
+          textValues={textValues}
+        />
+      )}
 
       {(showOutroPreview || isOutroPlaying) && outroStyle !== "none" && (
         <View style={StyleSheet.absoluteFill}>
@@ -956,9 +1028,9 @@ if (isOutroPlaying) {
       )}
 
       {showWatermark && (
-        <View pointerEvents="none" style={styles.watermarkCorner}>
-          <Text style={styles.watermarkTitle}>{EXPORT_CONTRACT.watermark.text}</Text>
-          <Text style={styles.watermarkSub}>
+        <View pointerEvents="none" style={[styles.watermarkCorner, watermarkStyle]}>
+          <Text style={watermarkTitleStyle}>{EXPORT_CONTRACT.watermark.text}</Text>
+          <Text style={watermarkSubtitleStyle}>
             {EXPORT_CONTRACT.website.replace(/^https?:\/\//, "")}
           </Text>
         </View>
@@ -1052,26 +1124,6 @@ const styles = StyleSheet.create({
   },
   watermarkCorner: {
     position: "absolute",
-    top: 12,
-    right: 12,
-    backgroundColor: "rgba(9, 9, 11, 0.56)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.22)",
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    alignItems: "flex-end",
-  },
-  watermarkTitle: {
-    fontSize: 9.5,
-    fontWeight: "900",
-    color: "rgba(255, 255, 255, 0.92)",
-    letterSpacing: 0.3,
-  },
-  watermarkSub: {
-    fontSize: 7.5,
-    fontWeight: "600",
-    color: "rgba(255, 255, 255, 0.72)",
   },
   safeTopZone: {
     position: "absolute",

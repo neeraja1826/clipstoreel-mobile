@@ -75,6 +75,20 @@ export type FilteredVideoViewProps = {
   trimStartSeconds?: number;
   trimEndSeconds?: number;
   filterMatrix: number[];
+  clipPath?: {
+    type: "polygon" | "rect" | "circle";
+    points?: number[][];
+    inset?: {
+      top: number;
+      right: number;
+      bottom: number;
+      left: number;
+    };
+    radius?: number;
+    cx?: number;
+    cy?: number;
+  } | null;
+  objectPosition?: number[];
   filterType?: string;
   blur: number;
   opacity: number;

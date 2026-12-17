@@ -1,7 +1,7 @@
 import { Skia } from "@shopify/react-native-skia";
 
 export async function loadSkiaImage(uri: string) {
-  const cleanUri = uri.replace(/(?:#|%23)video$/i, "");
+  const cleanUri = uri.replace(/(?:#|%23)(?:video|image)$/i, "");
   const response = await fetch(cleanUri);
 
   if (!response.ok) {

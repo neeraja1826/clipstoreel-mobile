@@ -11,6 +11,16 @@ export interface EditorSlot {
   media: SelectedMedia | null;
 }
 
+function getResolvedSlotCount(
+  slots: EditorSlot[],
+  defaultMedia: string[],
+): number {
+  return Math.max(
+    defaultMedia.length,
+    ...slots.map((slot) => slot.slotIndex + 1),
+  );
+}
+
 export function buildEditorSlots(
   cuts: TemplateCut[],
   maxSlots: number
@@ -33,7 +43,7 @@ export function resolveEditorMediaUris(
 
   if (!repeatUserMedia || uploaded.length === 0) {
     return Array.from(
-      { length: defaultMedia.length },
+      { length: getResolvedSlotCount(slots, defaultMedia) },
       (_, index) => slots.find((slot) => slot.slotIndex === index)?.media?.uri
         ?? defaultMedia[index]
         ?? null,
@@ -42,7 +52,7 @@ export function resolveEditorMediaUris(
 
   let repeatIndex = 0;
   return Array.from(
-    { length: defaultMedia.length },
+    { length: getResolvedSlotCount(slots, defaultMedia) },
     (_, index) => {
       const selected = slots.find((slot) => slot.slotIndex === index)?.media;
       if (selected) return selected.uri;
@@ -64,7 +74,7 @@ export function resolveEditorMediaTypes(
 
   if (!repeatUserMedia || uploaded.length === 0) {
     return Array.from(
-      { length: defaultMedia.length },
+      { length: getResolvedSlotCount(slots, defaultMedia) },
       (_, index) =>
         slots.find((slot) => slot.slotIndex === index)?.media?.type ??
         (isVideoMedia(defaultMedia[index]) ? "video" : "image"),
@@ -73,7 +83,7 @@ export function resolveEditorMediaTypes(
 
   let repeatIndex = 0;
   return Array.from(
-    { length: defaultMedia.length },
+    { length: getResolvedSlotCount(slots, defaultMedia) },
     (_, index) => {
       const selected = slots.find((slot) => slot.slotIndex === index)?.media;
       if (selected) return selected.type;
@@ -126,7 +136,7 @@ export function resolveEditorMediaTrimRanges(
 
   if (!repeatUserMedia || uploaded.length === 0) {
     return Array.from(
-      { length: defaultMedia.length },
+      { length: getResolvedSlotCount(slots, defaultMedia) },
       (_, index) =>
         getVideoTrimRange(
           slots.find((slot) => slot.slotIndex === index)?.media ?? null,
@@ -135,7 +145,7 @@ export function resolveEditorMediaTrimRanges(
   }
 
   let repeatIndex = 0;
-  return Array.from({ length: defaultMedia.length }, (_, index) => {
+  return Array.from({ length: getResolvedSlotCount(slots, defaultMedia) }, (_, index) => {
     const selected = slots.find((slot) => slot.slotIndex === index)?.media;
     if (selected) return getVideoTrimRange(selected);
     const repeated = uploaded[repeatIndex % uploaded.length];

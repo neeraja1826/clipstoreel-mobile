@@ -5,6 +5,7 @@ import {
   buildEditorSlots,
   type TemplateCut,
 } from "./slotMapper";
+import { getTemplateMediaSlotIndices } from "../../engine/templateSpecV2";
 import {
   assignMedia,
   removeSlotMedia,
@@ -14,7 +15,9 @@ import {
 export function useEditorState(
   template: TemplateDetailResponse
 ) {
-  const cuts = (template.spec as { cuts?: TemplateCut[] }).cuts ?? [];
+  const cuts = getTemplateMediaSlotIndices(template.spec).map((slotIndex) => ({
+    slotIndex,
+  })) satisfies TemplateCut[];
 
   const initialSlots = useMemo(
     () => buildEditorSlots(cuts, template.template.maxSlots),

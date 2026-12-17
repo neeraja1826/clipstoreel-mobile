@@ -35,6 +35,8 @@ type SkiaCanvas = ReturnType<
   >["getCanvas"]
 >;
 
+const fontManager = Skia.FontMgr.System();
+
 function drawImageCover(
   canvas: SkiaCanvas,
   image: SkImage,
@@ -471,43 +473,64 @@ export function drawTemplateFrame(
   }
 
   if (showWatermark) {
-    const margin = width * 12 / 1080;
-    const cardWidth = width * 156 / 1080;
-    const cardHeight = height * 48 / 1920;
+    const watermark = EXPORT_CONTRACT.watermark.layout;
+    const scaleY = height / watermark.referenceHeight;
+    const margin = width * watermark.margin / watermark.referenceWidth;
+    const cardWidth = width * watermark.width / watermark.referenceWidth;
+    const cardHeight = height * watermark.height / watermark.referenceHeight;
     const cardX = width - margin - cardWidth;
     const cardY = margin;
-    const radius = width * 8 / 1080;
+    const radius = width * watermark.cornerRadius / watermark.referenceWidth;
     const cardRect = Skia.XYWHRect(cardX, cardY, cardWidth, cardHeight);
 
     const cardPaint = Skia.Paint();
     cardPaint.setAntiAlias(true);
-    cardPaint.setColor(Skia.Color("#09090B"));
-    cardPaint.setAlphaf(0.56);
+    cardPaint.setColor(Skia.Color(watermark.backgroundColor));
+    cardPaint.setAlphaf(watermark.backgroundOpacity);
     canvas.drawRRect(Skia.RRectXY(cardRect, radius, radius), cardPaint);
     cardPaint.dispose();
 
     const titlePaint = Skia.Paint();
     titlePaint.setAntiAlias(true);
-    titlePaint.setColor(Skia.Color("#FFFFFF"));
-    titlePaint.setAlphaf(0.92);
-    const titleFont = Skia.Font(undefined, width * 9.5 / 1080);
-    canvas.drawText(
-      EXPORT_CONTRACT.watermark.text,
-      cardX + width * 8 / 1080,
-      cardY + height * 20 / 1920,
-      titlePaint,
-      titleFont,
+    titlePaint.setColor(Skia.Color(watermark.textColor));
+    titlePaint.setAlphaf(watermark.titleOpacity);
+    const titleTypeface = fontManager.matchFamilyStyle(
+      "",
+      { weight: watermark.titleFontWeight },
     );
+    const titleFont = Skia.Font(
+      titleTypeface,
+      width * watermark.titleFontSize / watermark.referenceWidth,
+    );
+    let titleX = cardX + width * watermark.horizontalPadding / watermark.referenceWidth;
+    for (const character of Array.from(EXPORT_CONTRACT.watermark.text)) {
+      canvas.drawText(
+        character,
+        titleX,
+        cardY + height * watermark.titleBaseline / watermark.referenceHeight,
+        titlePaint,
+        titleFont,
+      );
+      titleX += titleFont.measureText(character).width +
+        width * watermark.titleLetterSpacing / watermark.referenceWidth;
+    }
 
     const subPaint = Skia.Paint();
     subPaint.setAntiAlias(true);
-    subPaint.setColor(Skia.Color("#FFFFFF"));
-    subPaint.setAlphaf(0.72);
-    const subFont = Skia.Font(undefined, width * 7.5 / 1080);
+    subPaint.setColor(Skia.Color(watermark.textColor));
+    subPaint.setAlphaf(watermark.subtitleOpacity);
+    const subtitleTypeface = fontManager.matchFamilyStyle(
+      "",
+      { weight: watermark.subtitleFontWeight },
+    );
+    const subFont = Skia.Font(
+      subtitleTypeface,
+      width * watermark.subtitleFontSize / watermark.referenceWidth,
+    );
     canvas.drawText(
       EXPORT_CONTRACT.website.replace(/^https?:\/\//, ""),
-      cardX + width * 8 / 1080,
-      cardY + height * 38 / 1920,
+      cardX + width * watermark.horizontalPadding / watermark.referenceWidth,
+      cardY + height * watermark.subtitleBaseline / watermark.referenceHeight,
       subPaint,
       subFont,
     );

@@ -254,6 +254,12 @@ class MyModuleModule : Module() {
             Prop("filterMatrix") { view: FilteredVideoView, matrix: List<Double>? ->
                 view.setColorMatrix(matrix)
             }
+            Prop("clipPath") { view: FilteredVideoView, config: Map<String, Any?>? ->
+                view.setClipPath(config)
+            }
+            Prop("objectPosition") { view: FilteredVideoView, values: List<Double>? ->
+                view.setObjectPosition(values)
+            }
             Prop("filterType") { view: FilteredVideoView, filterType: String? ->
                 view.setFilterType(filterType)
             }

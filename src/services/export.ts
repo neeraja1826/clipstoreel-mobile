@@ -3,9 +3,14 @@ import * as FileSystem from "expo-file-system/legacy";
 import { getVideoExport } from "../../modules/video-export/src";
 import { createOffscreenFrameRenderer } from "../engine/offscreenFrameRenderer";
 import { drawTemplateFrame } from "../engine/drawTemplateFrame";
+import {
+  drawLayerTemplateFrame,
+  isLayerMediaVideo,
+  isLayerOverlayVideo,
+} from "../engine/drawLayerTemplateFrame";
 import { encodeFrameToPng } from "../engine/encodeFrame";
 import { loadSkiaImage } from "../engine/loadSkiaImage";
-import type { TemplateSpecV1 } from "../engine/templateSpec";
+import type { AnyTemplateSpec, TemplateSpecV2 } from "../engine/templateSpecV2";
 import { getFrameState, getPreviousCutState } from "../engine/frameMath";
 import { getLayoutCells } from "../engine/layout";
 import { bytesToBase64 } from "../utils/base64";
@@ -66,10 +71,11 @@ export type ExportResult = {
 type ExportTemplateOptions = ExportAudioSettings & {
   templateId: string;
   title: string;
-  spec: TemplateSpecV1;
+  spec: AnyTemplateSpec;
   mediaUris: (string | null)[];
   mediaTypes: MediaType[];
   mediaTrimRanges?: (VideoTrimRange | null)[];
+  textValues?: Record<string, string>;
   onProgress?: (progress: number) => void;
   onJobCreated?: (jobId: string) => void;
 };
@@ -85,6 +91,7 @@ export async function exportTemplate({
   mediaUris,
   mediaTypes,
   mediaTrimRanges,
+  textValues = {},
   muteVideoAudio = false,
   muteMusic = false,
   videoAudioVolume = EXPORT_CONTRACT.audio.defaultVideoVolume,
@@ -138,6 +145,7 @@ export async function exportTemplate({
       return loadSkiaImage(uri);
     }),
   );
+  const overlayImages = new Map<string, Awaited<ReturnType<typeof loadSkiaImage>>>();
 
   const renderer = createOffscreenFrameRenderer(spec.width, spec.height);
   const framePaths: string[] = [];
@@ -148,7 +156,8 @@ export async function exportTemplate({
   let outputSavedToLibrary = false;
   const videoAudioSegments = muteAudio || muteVideoAudio
     ? []
-    : spec.cuts.flatMap((cut) => {
+    : spec.schemaVersion === 1
+      ? spec.cuts.flatMap((cut) => {
         const cells = getLayoutCells(
           cut.layout ?? "full",
           cut.slotIndex,
@@ -180,9 +189,34 @@ export async function exportTemplate({
               : {}),
           }];
         });
-      });
+      })
+      : spec.layers.flatMap((layer) => {
+          if (layer.type !== "media") return [];
+          const uri = normalizedMediaUris[layer.slotIndex];
+          if (mediaTypes[layer.slotIndex] !== "video" || !uri) return [];
+          const trimRange = mediaTrimRanges?.[layer.slotIndex] ?? null;
+          return [{
+            uri,
+            startTimeUs: Math.round((layer.startFrame / spec.fps) * 1_000_000),
+            endTimeUs: Math.round((layer.endFrame / spec.fps) * 1_000_000),
+            sourceStartTimeUs: Math.round((trimRange?.trimStartMs ?? 0) * 1_000),
+            ...(trimRange?.trimEndMs != null
+              ? { sourceEndTimeUs: Math.round(trimRange.trimEndMs * 1_000) }
+              : {}),
+          }];
+        });
 
   try {
+    if (spec.schemaVersion === 2) {
+      const overlayLayers = spec.layers.filter(
+        (layer) => layer.type === "overlay" && !isLayerOverlayVideo(layer),
+      );
+      for (const layer of overlayLayers) {
+        if (layer.type !== "overlay") continue;
+        overlayImages.set(layer.id, await loadSkiaImage(layer.src));
+      }
+    }
+
     if (spec.audioSrc && audioPath) {
       const audioResult = await FileSystem.downloadAsync(
         spec.audioSrc,
@@ -197,13 +231,16 @@ export async function exportTemplate({
       const timelineFrame = Math.floor(
         (frame * spec.fps) / EXPORT_CONTRACT.fps,
       );
-      const state = getFrameState(spec, timelineFrame);
       const videoFrameImages: Awaited<ReturnType<typeof loadSkiaImage>>[] = [];
       const frameImages = [...images];
+      const frameVideoImages = new Map<string, Awaited<ReturnType<typeof loadSkiaImage>>>();
       const previousFrameImages = [...images];
+      const frameOverlayImages = new Map(overlayImages);
 
       try {
-        if (state) {
+        if (spec.schemaVersion === 1) {
+          const state = getFrameState(spec, timelineFrame);
+          if (state) {
           const currentVideoFrameTimes = new Map<number, number>();
           const currentCells = getLayoutCells(
             state.cut.layout,
@@ -296,16 +333,100 @@ export async function exportTemplate({
             previousFrameImages,
             "previous",
           );
+          }
+        } else {
+          const v2Spec = spec as TemplateSpecV2;
+          const activeVideoLayers = v2Spec.layers
+            .map((layer, layerIndex) => ({ layer, layerIndex }))
+            .filter(({ layer }) =>
+              timelineFrame >= layer.startFrame &&
+              timelineFrame < layer.endFrame &&
+              isLayerMediaVideo(layer, mediaTypes),
+            );
+          for (const { layer, layerIndex } of activeVideoLayers) {
+            if (layer.type !== "media") continue;
+            const uri = normalizedMediaUris[layer.slotIndex];
+            if (!uri) {
+              throw new Error(`Video media is missing for slot ${layer.slotIndex + 1}.`);
+            }
+            let sessionId = videoFrameSessions.get(uri);
+            if (!sessionId) {
+              sessionId = await VideoExport.openVideoFrameSession({ uri });
+              videoFrameSessions.set(uri, sessionId);
+            }
+            const trimRange = mediaTrimRanges?.[layer.slotIndex];
+            const sourceTime = getVideoSourceTimeSeconds(
+              timelineFrame - layer.startFrame,
+              spec.fps,
+              trimRange,
+            );
+            const safeLayerId = layer.id.replace(/[^a-z0-9_-]/gi, "_");
+            const layerFramePath =
+              `${frameDirectory}layer-video-${String(frame).padStart(6, "0")}-` +
+              `${safeLayerId}-${layerIndex}.png`;
+            await VideoExport.extractVideoFrame({
+              sessionId,
+              timeUs: Math.round(sourceTime * 1_000_000),
+              outputPath: layerFramePath,
+              maxWidth: spec.width,
+              maxHeight: spec.height,
+            });
+            const videoImage = await loadSkiaImage(layerFramePath);
+            videoFrameImages.push(videoImage);
+            frameVideoImages.set(layer.id, videoImage);
+          }
+          const activeOverlayVideos = v2Spec.layers.filter(
+            (layer) =>
+              layer.type === "overlay" &&
+              timelineFrame >= layer.startFrame &&
+              timelineFrame < layer.endFrame &&
+              isLayerOverlayVideo(layer),
+          );
+          for (const [overlayIndex, layer] of activeOverlayVideos.entries()) {
+            if (layer.type !== "overlay") continue;
+            const uri = layer.src.replace(/(?:#|%23)video$/i, "");
+            let sessionId = videoFrameSessions.get(uri);
+            if (!sessionId) {
+              sessionId = await VideoExport.openVideoFrameSession({ uri });
+              videoFrameSessions.set(uri, sessionId);
+            }
+            const layerFramePath =
+              `${frameDirectory}overlay-video-${String(frame).padStart(6, "0")}-${overlayIndex}.png`;
+            await VideoExport.extractVideoFrame({
+              sessionId,
+              timeUs: Math.round(
+                ((timelineFrame - layer.startFrame) / spec.fps) * 1_000_000,
+              ),
+              outputPath: layerFramePath,
+              maxWidth: spec.width,
+              maxHeight: spec.height,
+            });
+            const videoImage = await loadSkiaImage(layerFramePath);
+            videoFrameImages.push(videoImage);
+            frameOverlayImages.set(layer.id, videoImage);
+          }
         }
 
         const rendered = renderer.render((canvas) => {
-          drawTemplateFrame(canvas, {
-            spec,
-            frame: timelineFrame,
-            images: frameImages,
-            previousImages: previousFrameImages,
-            showWatermark: access.showWatermark,
-          });
+          if (spec.schemaVersion === 1) {
+            drawTemplateFrame(canvas, {
+              spec,
+              frame: timelineFrame,
+              images: frameImages,
+              previousImages: previousFrameImages,
+              showWatermark: access.showWatermark,
+            });
+          } else {
+            drawLayerTemplateFrame(canvas, {
+              spec,
+              frame: timelineFrame,
+              images: frameImages,
+              videoImages: frameVideoImages,
+              overlayImages: frameOverlayImages,
+              textValues,
+              showWatermark: access.showWatermark,
+            });
+          }
         });
 
         const framePath = `${frameDirectory}${String(frame).padStart(6, "0")}.png`;
@@ -397,6 +518,7 @@ export async function exportTemplate({
       );
     } finally {
       images.forEach((image) => image?.dispose());
+      overlayImages.forEach((image) => image.dispose());
       renderer.dispose();
       await FileSystem.deleteAsync(frameDirectory, { idempotent: true });
       if (audioPath) {
