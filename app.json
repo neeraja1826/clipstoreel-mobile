@@ -52,6 +52,17 @@
       "expo-image",
       "expo-asset",
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "root": "src/app",
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "cbfad482-dc9e-4de6-931a-e9248f375b27"
+      }
+    }
   }
 }

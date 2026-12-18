@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml:2:13-83
+INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml:2:13-83
+	package
+		INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml
+	xmlns:android
+		ADDED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml:2:23-81
+uses-sdk
+INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml reason: use-sdk injection requested
+INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml
+INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml
+	android:targetSdkVersion
+		INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml
+	android:minSdkVersion
+		INJECTED from E:\clipstoreel\ctrm\modules\video-export\android\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest6200427580316148543.xml

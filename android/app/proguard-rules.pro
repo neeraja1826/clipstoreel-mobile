@@ -12,3 +12,6 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+-dontwarn expo.modules.core.interfaces.services.KeepAwakeManager
+-dontwarn expo.modules.kotlin.types.AnyTypeProvider
+-dontwarn expo.modules.kotlin.types.LazyKType

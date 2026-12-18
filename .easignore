@@ -1,0 +1,56 @@
+
+# Dependencies
+node_modules/
+
+# Expo cache and generated files
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/.cxx/
+android/local.properties
+.kotlin/
+
+# Signing files and credentials
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+
+# Metro
+.metro-health-check*
+
+# Debug logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# TypeScript
+*.tsbuildinfo
+
+# Generated iOS project
+/ios
+
+# Custom video-export module generated files
+modules/video-export/android/.gradle/
+modules/video-export/android/build/
+modules/video-export/android/.cxx/
+
+# JVM crash logs
+android/hs_err_pid*.log
