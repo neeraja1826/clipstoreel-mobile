@@ -29,6 +29,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { BrandLogo } from "../../components/BrandLogo";
 import { UpgradeProModal } from "../../components/UpgradeProModal";
+import { CLIPSTOREEL_LEGAL_URLS } from "../../constants/legalUrls";
 
 export default function ProfileScreen() {
   const {
@@ -303,7 +304,7 @@ export default function ProfileScreen() {
           <Text style={styles.sectionLabel}>LEGAL</Text>
           <View style={styles.menuCard}>
             <Pressable
-              onPress={() => router.push("/privacy")}
+              onPress={() => void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.privacy)}
               style={styles.menuRow}
             >
               <View style={[styles.menuIcon, { backgroundColor: "#f4f4f5" }]}>
@@ -314,7 +315,7 @@ export default function ProfileScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => router.push("/terms")}
+              onPress={() => void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.terms)}
               style={styles.menuRow}
             >
               <View style={[styles.menuIcon, { backgroundColor: "#f4f4f5" }]}>
@@ -327,13 +328,30 @@ export default function ProfileScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => router.push("/refund-policy")}
-              style={[styles.menuRow, { borderBottomWidth: 0 }]}
+              onPress={() =>
+                void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.refundPolicy)
+              }
+              style={styles.menuRow}
             >
               <View style={[styles.menuIcon, { backgroundColor: "#f4f4f5" }]}>
                 <FileText size={16} color="#52525b" />
               </View>
               <Text style={[styles.menuTitle, { flex: 1 }]}>Refund Policy</Text>
+              <ArrowRight size={15} color="#a1a1aa" />
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.accountDeletion)
+              }
+              style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            >
+              <View style={[styles.menuIcon, { backgroundColor: "#f4f4f5" }]}>
+                <Shield size={16} color="#52525b" />
+              </View>
+              <Text style={[styles.menuTitle, { flex: 1 }]}>
+                Account Deletion
+              </Text>
               <ArrowRight size={15} color="#a1a1aa" />
             </Pressable>
           </View>

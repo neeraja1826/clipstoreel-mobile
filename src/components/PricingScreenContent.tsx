@@ -45,6 +45,7 @@ import { BrandLogo } from "./BrandLogo";
 import { UserAccountMenu } from "./UserAccountMenu";
 import { UpgradeProModal } from "./UpgradeProModal";
 import { UpgradeFeedbackModal } from "./UpgradeFeedbackModal";
+import { CLIPSTOREEL_LEGAL_URLS } from "../constants/legalUrls";
 
 interface PricingScreenContentProps {
   isTab?: boolean;
@@ -543,7 +544,9 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
           <Text style={styles.supportSub}>
             Reach our Hyderabad team directly on WhatsApp or email. View our{" "}
             <Text
-              onPress={() => router.push("/refund-policy")}
+              onPress={() =>
+                void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.refundPolicy)
+              }
               style={styles.refundLink}
             >
               Refund &amp; Cancellation Policy

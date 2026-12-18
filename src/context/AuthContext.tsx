@@ -67,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
   const claimedUserRef = useRef<string | null>(null);
+  const restoredUserRef = useRef<string | null>(null);
 
   const refreshProfile = useCallback(async () => {
     try {
@@ -81,6 +82,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(res.profile);
     } catch {
       // Ignore transient network errors when refreshing profile
+    }
+  }, []);
+
+  const restoreUserProfile = useCallback(async (
+    activeSession: Session,
+  ): Promise<UserProfile | null> => {
+    const userId = activeSession.user.id;
+    if (restoredUserRef.current === userId) return null;
+
+    restoredUserRef.current = userId;
+    try {
+      const res = await getProfile();
+      return res.profile;
+    } catch {
+      restoredUserRef.current = null;
+      return null;
     }
   }, []);
 
@@ -121,15 +138,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!nextSession) {
         setProfile(null);
         claimedUserRef.current = null;
+        restoredUserRef.current = null;
         return;
       }
 
-      try {
-        const res = await getProfile();
-        if (mounted) setProfile(res.profile);
-      } catch {
-        // Ignore transient profile errors
-      }
+      const restoredProfile = await restoreUserProfile(nextSession);
+      if (mounted && restoredProfile) setProfile(restoredProfile);
 
       if (claimedUserRef.current !== nextSession.user.id) {
         claimedUserRef.current = nextSession.user.id;
@@ -155,7 +169,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [claimAndCelebrateReferral]);
+  }, [claimAndCelebrateReferral, restoreUserProfile]);
 
   // Handle incoming referral deep links (e.g. clipstoreel://?ref=CODE)
   useEffect(() => {

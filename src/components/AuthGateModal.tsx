@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Pressable,
   StyleSheet,
@@ -12,6 +13,7 @@ import { router } from "expo-router";
 import Svg, { Path } from "react-native-svg";
 import { ShieldCheck, Sparkles, X } from "lucide-react-native";
 import { useAuth } from "../context/AuthContext";
+import { CLIPSTOREEL_LEGAL_URLS } from "../constants/legalUrls";
 
 interface AuthGateModalProps {
   isOpen: boolean;
@@ -154,7 +156,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             <Text
               onPress={() => {
                 onClose();
-                router.push("/terms");
+                void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.terms);
               }}
               style={styles.legalLink}
             >
@@ -164,7 +166,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             <Text
               onPress={() => {
                 onClose();
-                router.push("/privacy");
+                void Linking.openURL(CLIPSTOREEL_LEGAL_URLS.privacy);
               }}
               style={styles.legalLink}
             >
