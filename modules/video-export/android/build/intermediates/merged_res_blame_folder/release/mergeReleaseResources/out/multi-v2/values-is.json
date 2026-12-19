@@ -1,0 +1,68 @@
+{
+    "logs": [
+        {
+            "outputFile": "expo.modules.mymodule.video-export-mergeReleaseResources-4:/values-is/values-is.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Admin\\.gradle\\caches\\9.9.4\\transforms\\af49cd5ca7e7bc3b09fd52e7c789948b\\transformed\\media3-exoplayer-1.9.1\\res\\values-is\\values-is.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10",
+                        "startColumns": "4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,122,181,240,306,382,445,534,616",
+                        "endColumns": "66,58,58,65,75,62,88,81,68",
+                        "endOffsets": "117,176,235,301,377,440,529,611,680"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Admin\\.gradle\\caches\\9.9.4\\transforms\\2584cc188ef1272d8e3bed0e776a989c\\transformed\\core-1.8.0\\res\\values-is\\values-is.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "100",
+                        "endOffsets": "151"
+                    },
+                    "to": {
+                        "startLines": "11",
+                        "startColumns": "4",
+                        "startOffsets": "685",
+                        "endColumns": "100",
+                        "endOffsets": "781"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "expo.modules.mymodule.video-export-release-6:/values-is/values-is.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Admin\\.gradle\\caches\\9.9.4\\transforms\\af49cd5ca7e7bc3b09fd52e7c789948b\\transformed\\media3-exoplayer-1.9.1\\res\\values-is\\values-is.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10",
+                        "startColumns": "4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,122,181,240,306,382,445,534,616",
+                        "endColumns": "66,58,58,65,75,62,88,81,68",
+                        "endOffsets": "117,176,235,301,377,440,529,611,680"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Admin\\.gradle\\caches\\9.9.4\\transforms\\2584cc188ef1272d8e3bed0e776a989c\\transformed\\core-1.8.0\\res\\values-is\\values-is.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "100",
+                        "endOffsets": "151"
+                    },
+                    "to": {
+                        "startLines": "11",
+                        "startColumns": "4",
+                        "startOffsets": "685",
+                        "endColumns": "100",
+                        "endOffsets": "781"
+                    }
+                }
+            ]
+        }
+    ]
+}

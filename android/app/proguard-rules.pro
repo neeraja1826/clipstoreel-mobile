@@ -11,7 +11,11 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
-# Add any project specific keep options here:
--dontwarn expo.modules.core.interfaces.services.KeepAwakeManager
--dontwarn expo.modules.kotlin.types.AnyTypeProvider
--dontwarn expo.modules.kotlin.types.LazyKType
+# react-native-razorpay
+-keepattributes *Annotation*
+-dontwarn com.razorpay.**
+-keep class com.razorpay.** {*;}
+-optimizations !method/inlining/*
+-keepclasseswithmembers class * {
+  public void onPayment*(...);
+}
