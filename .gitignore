@@ -12,9 +12,18 @@ expo-env.d.ts
 android/.gradle/
 android/build/
 android/app/build/
+android/app/release/
 android/.cxx/
 android/local.properties
 .kotlin/
+
+# Local archives and nested native-module build outputs
+/android*.zip
+/modules*.zip
+/src*.zip
+android/build.log
+modules/video-export/android/.gradle/
+modules/video-export/android/build/
 
 # Signing files and credentials
 *.jks
