@@ -70,10 +70,29 @@ export interface BeatCutSpec {
   extraSlotIndices?: number[];
   flashColor?: string;
   flashOpacity?: number;
+  flashDurationFrames?: number;
+  flashBlendScreen?: boolean;
   auraColor?: string;
   lightFx?: BeatLightFxType;
   lightFxIntensity?: number;
   lightFxFrames?: number;
+  crossfadeInFrames?: number;
+  pendulumAngleDeg?: number;
+  transformOrigin?: "center" | "bottom";
+  scaleStart?: number;
+  scaleEnd?: number;
+  translateXStartRatio?: number;
+  translateXEndRatio?: number;
+  translateYStartRatio?: number;
+  translateYEndRatio?: number;
+  brightnessStart?: number;
+  brightnessEnd?: number;
+  brightnessFrames?: number;
+  contrastStart?: number;
+  contrastEnd?: number;
+  contrastFrames?: number;
+  fixedMediaSrc?: string;
+  usesFeatureVideo?: boolean;
 }
 
 export interface BeatTextOverlaySpec {
@@ -106,6 +125,14 @@ export interface TemplateTextControlsConfig {
   }>;
 }
 
+export interface TemplateFeatureVideoSpec {
+  defaultVideoUrl: string;
+  heading: string;
+  replaceLabel: string;
+  uploadLabel: string;
+  accentColor: "indigo" | "teal" | "violet";
+}
+
 export interface TemplateSpecV1 {
   schemaVersion: 1;
   minEngineVersion: number;
@@ -116,12 +143,18 @@ export interface TemplateSpecV1 {
   compositionId: string;
   audioSrc: string;
   baseDurationFrames: number;
+  outroOverlapContentEndFrame?: number;
+  muteAudioDefault?: boolean;
   backgroundColor?: string;
   defaultFlashColor?: string;
   themeAuraColor?: string;
   themeAuraOpacity?: number;
+  goldenHourWash?: boolean;
   scanlines?: boolean;
   endFadeOutFrames?: number;
+  endFadeOutColor?: string;
+  featureVideo?: TemplateFeatureVideoSpec;
+  fixedMediaAssets?: string[];
   cuts: BeatCutSpec[];
   textOverlays?: BeatTextOverlaySpec[];
   textControls?: TemplateTextControlsConfig;

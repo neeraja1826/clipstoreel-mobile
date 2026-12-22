@@ -40,7 +40,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { user, claimAndCelebrateReferral } = useAuth();
+  const { user, refreshProfile, claimAndCelebrateReferral } = useAuth();
   const [info, setInfo] = useState<ReferralMeResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -56,6 +56,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
     setLoading(true);
     setErrorMsg(null);
     setClaimErr(null);
+    void refreshProfile();
 
     fetchMyReferralInfo()
       .then((res) => {
@@ -77,7 +78,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, user]);
+  }, [isOpen, refreshProfile, user]);
 
   const webOrigin = (
     process.env.EXPO_PUBLIC_WEB_URL || "https://www.clipstoreel.com"

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Modal,
   Pressable,
@@ -8,7 +8,6 @@ import {
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import Slider from "@react-native-community/slider";
 import {
   CheckCircle2,
   Download,
@@ -19,7 +18,6 @@ import {
   X,
 } from "lucide-react-native";
 import type { ExportAudioSettings } from "../services/export";
-import { EXPORT_CONTRACT } from "../constants/exportProfiles";
 
 interface TrendingExportModalProps {
   isOpen: boolean;
@@ -36,15 +34,6 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
   isTrending = false,
   audioName = "Trending Audio",
 }) => {
-  const [muteMusic, setMuteMusic] = useState(false);
-  const [muteVideoAudio, setMuteVideoAudio] = useState(false);
-  const [musicVolume, setMusicVolume] = useState<number>(
-    EXPORT_CONTRACT.audio.defaultMusicVolume,
-  );
-  const [videoAudioVolume, setVideoAudioVolume] = useState<number>(
-    EXPORT_CONTRACT.audio.defaultVideoVolume,
-  );
-
   return (
     <Modal
       visible={isOpen}
@@ -68,16 +57,16 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
                 <Sparkles size={11} color="#e11d48" />
                 <Text style={styles.badgeText}>Beat-Synced Export</Text>
               </View>
-              <Text style={styles.title}>Choose Your Audio Mix</Text>
+              <Text style={styles.title}>Choose Your Export Mode</Text>
               <Text style={styles.subtitle}>
                 {isTrending ? (
                   <>
-                    Your cuts are synced to{" "}
-                    <Text style={styles.audioName}>{audioName}</Text>. Set
-                    separate levels for clip audio and template music.
+                    Your photo cuts and transitions are locked to{" "}
+                    <Text style={styles.audioName}>{audioName}</Text>. Select
+                    how you want to handle the audio track:
                   </>
                 ) : (
-                  "Set separate levels for uploaded video audio and template music."
+                  "Select how you want to handle the audio track:"
                 )}
               </Text>
             </View>
@@ -107,8 +96,8 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
 
                 <Text style={styles.optionBody}>
                   {isTrending
-                    ? "Exports a silent beat-synced MP4. Add the official trending audio inside Instagram or YouTube to avoid audio rights issues."
-                    : "Exports a silent MP4 with no uploaded clip audio or template music."}
+                    ? "Downloads a clean, silent beat-synced MP4. When uploading to Instagram or YouTube, select the official trending audio natively inside the app—this prevents copyright strikes and boosts algorithm reach."
+                    : "Downloads a clean, silent MP4 with no uploaded clip audio or template music."}
                 </Text>
 
                 <Pressable
@@ -116,8 +105,6 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
                     onSelectExport({
                       muteMusic: true,
                       muteVideoAudio: true,
-                      musicVolume,
-                      videoAudioVolume,
                     })
                   }
                   style={({ pressed }) => [
@@ -148,73 +135,8 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
                   <View style={styles.optionTitleCol}>
                     <Text style={styles.optionTitle}>Export With Audio</Text>
                     <Text style={styles.slateSub}>
-                      Adjust each audio source independently before exporting
+                      For WhatsApp Status, personal sharing, or offline preview
                     </Text>
-                  </View>
-                </View>
-
-                <View style={styles.mixControls}>
-                  <View style={styles.mixControl}>
-                    <View style={styles.mixControlHeader}>
-                      <Text style={styles.mixControlLabel}>Clip audio</Text>
-                      <Pressable
-                        onPress={() => setMuteVideoAudio((value) => !value)}
-                        style={[
-                          styles.mixMuteButton,
-                          muteVideoAudio && styles.mixMuteButtonActive,
-                        ]}
-                      >
-                        {muteVideoAudio ? (
-                          <VolumeX size={12} color="#ffffff" />
-                        ) : (
-                          <Volume2 size={12} color="#ffffff" />
-                        )}
-                        <Text style={styles.mixMuteText}>
-                          {muteVideoAudio ? "Muted" : "On"}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    <Slider
-                      minimumValue={0}
-                      maximumValue={1}
-                      value={videoAudioVolume}
-                      onValueChange={setVideoAudioVolume}
-                      minimumTrackTintColor="#7c3aed"
-                      maximumTrackTintColor="#d4d4d8"
-                      thumbTintColor="#7c3aed"
-                      disabled={muteVideoAudio}
-                    />
-                  </View>
-                  <View style={styles.mixControl}>
-                    <View style={styles.mixControlHeader}>
-                      <Text style={styles.mixControlLabel}>Template music</Text>
-                      <Pressable
-                        onPress={() => setMuteMusic((value) => !value)}
-                        style={[
-                          styles.mixMuteButton,
-                          muteMusic && styles.mixMuteButtonActive,
-                        ]}
-                      >
-                        {muteMusic ? (
-                          <VolumeX size={12} color="#ffffff" />
-                        ) : (
-                          <Volume2 size={12} color="#ffffff" />
-                        )}
-                        <Text style={styles.mixMuteText}>
-                          {muteMusic ? "Muted" : "On"}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    <Slider
-                      minimumValue={0}
-                      maximumValue={1}
-                      value={musicVolume}
-                      onValueChange={setMusicVolume}
-                      minimumTrackTintColor="#7c3aed"
-                      maximumTrackTintColor="#d4d4d8"
-                      thumbTintColor="#7c3aed"
-                      disabled={muteMusic}
-                    />
                   </View>
                 </View>
 
@@ -225,9 +147,10 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
                       <Text style={styles.disclaimerBold}>
                         Audio Rights Notice:{" "}
                       </Text>
-                      Trending music belongs to its respective copyright
-                      owners. Use the official audio in the social app when
-                      needed.
+                      Trending music tracks belong to their respective copyright
+                      owners and are provided strictly for beat-sync reference.
+                      Clips to Reel is not responsible for copyright claims,
+                      muted audio, or platform strikes.
                     </Text>
                   </View>
                 )}
@@ -235,10 +158,8 @@ export const TrendingExportModal: React.FC<TrendingExportModalProps> = ({
                 <Pressable
                   onPress={() =>
                     onSelectExport({
-                      muteMusic,
-                      muteVideoAudio,
-                      musicVolume,
-                      videoAudioVolume,
+                      muteMusic: false,
+                      muteVideoAudio: false,
                     })
                   }
                   style={({ pressed }) => [
@@ -398,40 +319,6 @@ const styles = StyleSheet.create({
   slateSub: {
     color: "#64748b",
     fontSize: 10,
-  },
-  mixControls: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  mixControl: {
-    gap: 2,
-  },
-  mixControlHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  mixControlLabel: {
-    color: "#334155",
-    fontSize: 10.5,
-    fontWeight: "800",
-  },
-  mixMuteButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: 999,
-    backgroundColor: "#334155",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  mixMuteButtonActive: {
-    backgroundColor: "#dc2626",
-  },
-  mixMuteText: {
-    color: "#ffffff",
-    fontSize: 9.5,
-    fontWeight: "700",
   },
   optionBody: {
     color: "#475569",

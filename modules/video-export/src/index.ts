@@ -73,7 +73,7 @@ export type FilteredVideoViewProps = {
   seekPositionSeconds: number;
   seekToken: string;
   trimStartSeconds?: number;
-  trimEndSeconds?: number;
+  trimEndSeconds?: number | null;
   filterMatrix: number[];
   clipPath?: {
     type: "polygon" | "rect" | "circle";

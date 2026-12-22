@@ -20,6 +20,7 @@ import { useLocalSearchParams, router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Slider from "@react-native-community/slider";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -51,8 +52,12 @@ import {
 } from "lucide-react-native";
 
 import TemplatePreview, {
+  OUTRO_DURATION_FRAMES,
   type OutroStyle,
 } from "../../components/editor/TemplatePreview";
+import ExportProgressModal from "../../components/ExportProgressModal";
+import TemplateAudioPanel from "../../components/editor/TemplateAudioPanel";
+import FeatureVideoSection from "../../components/editor/FeatureVideoSection";
 import { UserAccountMenu } from "../../components/UserAccountMenu";
 import { AuthGateModal } from "../../components/AuthGateModal";
 import { WatermarkNoticeModal } from "../../components/WatermarkNoticeModal";
@@ -107,7 +112,10 @@ import MediaCropModal from "../../components/editor/MediaCropModal";
 import VideoMediaLayer from "../../components/editor/VideoMediaLayer";
 import { useAuth } from "../../context/AuthContext";
 import { APP_THEME } from "../../constants/appTheme";
-import { EXPORT_CONTRACT } from "../../constants/exportProfiles";
+import {
+  EXPORT_CONTRACT,
+  EXPORT_QUALITY_LEVELS,
+} from "../../constants/exportProfiles";
 import {
   deleteDraft,
   extractDraftErrorCode,
@@ -182,19 +190,24 @@ const OUTRO_STYLES: ReadonlyArray<{ id: OutroStyle; label: string }> = [
 ];
 
 type ResolutionOption = {
-  id: "720p" | "1080p" | "2k" | "4k";
+  id: (typeof EXPORT_QUALITY_LEVELS)[number]["profile"];
   label: string;
   desc: string;
   width: number;
   height: number;
 };
 
-const RESOLUTION_OPTIONS: ResolutionOption[] = [
-  { id: "720p", label: "720p HD", desc: "Faster render • Small file", ...EXPORT_CONTRACT.resolutions["720p"] },
-  { id: "1080p", label: "1080p Full HD", desc: "Instagram Reels recommended", ...EXPORT_CONTRACT.resolutions["1080p"] },
-  { id: "2k", label: "2K QHD", desc: "Extra sharp text & edges", ...EXPORT_CONTRACT.resolutions["2k"] },
-  { id: "4k", label: "4K Ultra HD", desc: "Maximum detail • Heavy GPU", ...EXPORT_CONTRACT.resolutions["4k"] },
-];
+const RESOLUTION_OPTIONS: ResolutionOption[] = EXPORT_QUALITY_LEVELS.map(
+  (level) => ({
+    id: level.profile,
+    label: level.label,
+    desc: level.description,
+    ...EXPORT_CONTRACT.resolutions[level.profile],
+  }),
+);
+const DEFAULT_RESOLUTION_ID: ResolutionOption["id"] =
+  EXPORT_QUALITY_LEVELS.find((level) => level.quality === "medium")?.profile ??
+  RESOLUTION_OPTIONS[0].id;
 
 function formatFrameTime(frame: number, fps: number) {
   const totalSeconds = Math.floor(frame / Math.max(1, fps));
@@ -220,7 +233,18 @@ export default function TemplateEditorScreen() {
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);
   const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
-  const [activeTab, setActiveTab] = useState<"media" | "branding">("media");
+  const [activeTab, setActiveTab] = useState<"media" | "audio" | "branding">(
+    "media",
+  );
+  const [featureVideoUri, setFeatureVideoUri] = useState<string | null>(null);
+  const [customAudioUri, setCustomAudioUri] = useState<string | null>(
+    audio ?? null,
+  );
+  const [customAudioTitle, setCustomAudioTitle] = useState<string | null>(
+    audio ? audio.split("/").pop() || "Custom Audio" : null,
+  );
+  const [audioVolume, setAudioVolume] = useState(1);
+  const [muteMusic, setMuteMusic] = useState(false);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [seekFrame, setSeekFrame] = useState(0);
   const [seekRequestId, setSeekRequestId] = useState(0);
@@ -286,10 +310,16 @@ export default function TemplateEditorScreen() {
   const [showTourModal, setShowTourModal] = useState(false);
   const [showFullscreenPreview, setShowFullscreenPreview] = useState(false);
   const [showGpuNoticeModal, setShowGpuNoticeModal] = useState(false);
+  const [unsupportedVideoCount, setUnsupportedVideoCount] = useState(0);
   const [showResolutionModal, setShowResolutionModal] = useState(false);
-  const [selectedResolution, setSelectedResolution] = useState<ResolutionOption["id"]>("1080p");
+  const [selectedResolution, setSelectedResolution] = useState<ResolutionOption["id"]>(DEFAULT_RESOLUTION_ID);
+  const [resolutionPickerForExport, setResolutionPickerForExport] =
+    useState(false);
   const [exportedFileModal, setExportedFileModal] =
     useState<ExportResult | null>(null);
+  const selectedResolutionOption =
+    RESOLUTION_OPTIONS.find((option) => option.id === selectedResolution) ??
+    RESOLUTION_OPTIONS[0];
 
   // Save Draft Modal State
   const [saveDraftModalOpen, setSaveDraftModalOpen] = useState(false);
@@ -365,6 +395,17 @@ export default function TemplateEditorScreen() {
         if (!mounted) return;
 
         setTemplate(response.template);
+        // Show the template's own media immediately so the preview is never
+        // blank; picking clips and pressing Preview replaces it.
+        setCommittedMediaUris(
+          resolveEditorMediaUris([], response.template.defaultMedia, false),
+        );
+        setCommittedMediaTypes(
+          resolveEditorMediaTypes([], response.template.defaultMedia, false),
+        );
+        setCommittedMediaTrimRanges(
+          resolveEditorMediaTrimRanges([], response.template.defaultMedia, false),
+        );
         setSpec(
           audio
             ? {
@@ -527,6 +568,20 @@ export default function TemplateEditorScreen() {
 
   useFocusedAutoRefresh(refreshTemplateData);
 
+  async function handlePickFeatureVideo() {
+    try {
+      const picked = await pickMedia(1, "videos");
+      if (picked[0]?.uri) {
+        setFeatureVideoUri(picked[0].uri);
+      }
+    } catch (pickError) {
+      Alert.alert(
+        "Video Selection Failed",
+        pickError instanceof Error ? pickError.message : "Could not select video.",
+      );
+    }
+  }
+
   useEffect(() => {
     if (!template || !spec) return;
 
@@ -574,6 +629,15 @@ export default function TemplateEditorScreen() {
     return false;
   }
 
+  function keepSelectedPhotos(selected: SelectedMedia[]): SelectedMedia[] {
+    const photos = selected.filter((media) => media.type !== "video");
+    const removedVideoCount = selected.length - photos.length;
+    if (removedVideoCount > 0) {
+      setUnsupportedVideoCount(removedVideoCount);
+    }
+    return photos;
+  }
+
   async function handlePickMedia(slotIndex: number) {
     if (!template || !requireAuth()) return;
 
@@ -582,27 +646,28 @@ export default function TemplateEditorScreen() {
 
       const selected: SelectedMedia[] = await pickMedia(
         Math.max(1, template.maxSlots - slotIndex),
-        template.mediaType,
+        "mixed",
       );
 
-      if (selected.length === 0) return;
+      const photos = keepSelectedPhotos(selected);
+      if (photos.length === 0) return;
 
       setEditorSlots((currentSlots) => {
         let next = currentSlots;
-        selected.forEach((media, offset) => {
+        photos.forEach((media, offset) => {
           const targetIndex = slotIndex + offset;
           if (targetIndex >= template.maxSlots) return;
           next = assignMedia(next, targetIndex, media);
         });
         return next;
       });
-      const cropItems = selected
+      const cropItems = photos
         .map((media, offset) => ({
           slotIndex: slotIndex + offset,
           isLandscapeAutoPrompt: Boolean(media.needsCropPrompt),
         }))
         .filter((item) => item.slotIndex < template.maxSlots)
-        .filter((item) => selected[item.slotIndex - slotIndex]?.needsCropPrompt);
+        .filter((item) => photos[item.slotIndex - slotIndex]?.needsCropPrompt);
       setCropQueue((current) => [...current, ...cropItems]);
       setHasUnappliedChanges(true);
       setShowEmptySlotPrompt(false);
@@ -623,9 +688,8 @@ export default function TemplateEditorScreen() {
 
     try {
       setPickingSlot(0);
-      const selected = await pickMedia(
-        template.maxSlots,
-        template.mediaType,
+      const selected = keepSelectedPhotos(
+        await pickMedia(template.maxSlots, "mixed"),
       );
       if (selected.length === 0) return;
 
@@ -858,7 +922,7 @@ export default function TemplateEditorScreen() {
       setExportProgress(0);
       const resOpt =
         RESOLUTION_OPTIONS.find((r) => r.id === selectedResolution) ??
-        RESOLUTION_OPTIONS[1];
+        RESOLUTION_OPTIONS[0];
       const exportSpec: AnyTemplateSpec = {
         ...spec,
         width: resOpt.width,
@@ -889,10 +953,16 @@ export default function TemplateEditorScreen() {
         templateId: template.id,
         title: template.title,
         spec: exportSpec,
+        musicVolume: audioVolume,
+        muteMusic,
         ...audioSettings,
         mediaUris: exportMediaUris,
         mediaTypes: exportMediaTypes,
         mediaTrimRanges: exportMediaTrimRanges,
+        featureVideoUri,
+        customAudioUri,
+        outroStyle,
+        outroData,
         textValues,
         onProgress: setExportProgress,
         onJobCreated: setExportJobId,
@@ -935,8 +1005,15 @@ export default function TemplateEditorScreen() {
     }
   }
 
-  async function handleExport() {
+  function handleExport() {
     if (!template || !spec || isExporting || !requireAuth()) return;
+    // Always ask for the quality right before exporting.
+    setResolutionPickerForExport(true);
+    setShowResolutionModal(true);
+  }
+
+  async function startExportFlow() {
+    if (!template || !spec || isExporting) return;
 
     try {
       const gate = await checkExportAccessGate(template.id);
@@ -1144,7 +1221,9 @@ export default function TemplateEditorScreen() {
   const previewMediaUris = committedMediaUris;
   const previewMediaTypes = committedMediaTypes;
   const previewMediaTrimRanges = committedMediaTrimRanges;
-  const timelineDurationFrames = Math.max(1, spec.baseDurationFrames);
+  const timelineDurationFrames =
+    Math.max(1, spec.baseDurationFrames) +
+    (outroStyle !== "none" ? OUTRO_DURATION_FRAMES : 0);
   const selectedMediaCount = editorSlots.filter((slot) => slot.media).length;
   const selectedSlotMedia = selectedSlotIndex === null
     ? null
@@ -1296,6 +1375,26 @@ export default function TemplateEditorScreen() {
           </Pressable>
 
           <Pressable
+            onPress={() => setActiveTab("audio")}
+            style={[
+              styles.editorTab,
+              activeTab === "audio" && styles.editorTabActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.editorTabText,
+                activeTab === "audio" && styles.editorTabTextActive,
+              ]}
+            >
+              Audio
+            </Text>
+            {Boolean(customAudioUri) && (
+              <CheckCircle2 size={14} color="#10b981" />
+            )}
+          </Pressable>
+
+          <Pressable
             onPress={() => setActiveTab("branding")}
             style={[
               styles.editorTab,
@@ -1327,22 +1426,28 @@ export default function TemplateEditorScreen() {
           >
             <View style={styles.previewCenterArea}>
               <View style={styles.previewContainer}>
-                <TemplatePreview
-                  spec={spec}
-                  mediaUris={previewMediaUris}
-                  mediaTypes={previewMediaTypes}
-                  mediaTrimRanges={previewMediaTrimRanges}
-                  playing={playing && !showFullscreenPreview}
-                  seekFrame={seekFrame}
-                  seekRequestId={seekRequestId}
-                  showSafeZones={showSafeZones}
-                  showOutroPreview={showOutroPreview}
-                  showWatermark={willShowWatermark}
-                  textValues={textValues}
-                  outroStyle={outroStyle}
-                  outroData={outroData}
-                  onFrameChange={setCurrentFrame}
-                />
+                {!showFullscreenPreview && (
+                  <TemplatePreview
+                    spec={spec}
+                    mediaUris={previewMediaUris}
+                    mediaTypes={previewMediaTypes}
+                    mediaTrimRanges={previewMediaTrimRanges}
+                    featureVideoUri={featureVideoUri}
+                    customAudioUri={customAudioUri}
+                    audioVolume={audioVolume}
+                    muteMusic={muteMusic}
+                    playing={playing}
+                    seekFrame={seekFrame}
+                    seekRequestId={seekRequestId}
+                    showSafeZones={showSafeZones}
+                    showOutroPreview={showOutroPreview}
+                    showWatermark={willShowWatermark}
+                    textValues={textValues}
+                    outroStyle={outroStyle}
+                    outroData={outroData}
+                    onFrameChange={setCurrentFrame}
+                  />
+                )}
                 <Pressable
                   onPress={() => setShowFullscreenPreview(true)}
                   style={styles.fullscreenCornerBtn}
@@ -1443,17 +1548,17 @@ export default function TemplateEditorScreen() {
 
           {/* Pinned Website-Style Bottom Action Sheet on Preview Tab */}
           <View style={styles.previewBottomSheet}>
-            {selectedResolution !== "1080p" && (
+            {selectedResolution !== DEFAULT_RESOLUTION_ID && (
               <View style={styles.resWarnBar}>
                 <Text style={styles.resWarnText}>
-                  {selectedResolution.toUpperCase()} uses high mobile RAM. 1080p
-                  is recommended.
+                  {selectedResolution.toUpperCase()}{" "}
+                  quality is selected. Medium is recommended for most reels.
                 </Text>
                 <Pressable
-                  onPress={() => setSelectedResolution("1080p")}
+                  onPress={() => setSelectedResolution(DEFAULT_RESOLUTION_ID)}
                   style={styles.resWarnBtn}
                 >
-                  <Text style={styles.resWarnBtnText}>1080p</Text>
+                  <Text style={styles.resWarnBtnText}>Medium</Text>
                 </Pressable>
               </View>
             )}
@@ -1525,6 +1630,11 @@ export default function TemplateEditorScreen() {
 
               <Pressable
                 onPress={isExporting ? handleCancelExport : handleExport}
+                accessibilityLabel={
+                  isExporting
+                    ? `Cancel ${selectedResolution.toUpperCase()} export`
+                    : `Export MP4 at ${selectedResolution.toUpperCase()}`
+                }
                 style={[
                   styles.exportGradientBtn,
                   isExporting && styles.editActionDisabled,
@@ -1547,7 +1657,9 @@ export default function TemplateEditorScreen() {
                   <Download size={15} color="#FFFFFF" />
                 )}
                 <Text style={styles.editExportButtonText}>
-                  {isExporting ? `Cancel ${exportProgress}%` : "Export MP4"}
+                  {isExporting
+                    ? `${selectedResolution.toUpperCase()} • ${exportProgress}%`
+                    : "Export MP4"}
                 </Text>
               </Pressable>
             </View>
@@ -1646,6 +1758,15 @@ export default function TemplateEditorScreen() {
               <Text style={styles.pendingUpdateButtonText}>Preview</Text>
             </Pressable>
           </View>
+        )}
+
+        {template.featureVideo && (
+          <FeatureVideoSection
+            config={template.featureVideo}
+            customUri={featureVideoUri}
+            onPickVideo={() => void handlePickFeatureVideo()}
+            onResetDefault={() => setFeatureVideoUri(null)}
+          />
         )}
 
         <Pressable
@@ -1847,6 +1968,24 @@ export default function TemplateEditorScreen() {
         )}
 
           </>
+        ) : activeTab === "audio" ? (
+          <TemplateAudioPanel
+            templateAudioName={template.audioName}
+            defaultAudioSrc={spec.audioSrc}
+            selectedAudioUri={customAudioUri}
+            selectedAudioTitle={customAudioTitle}
+            audioVolume={audioVolume}
+            muteMusic={muteMusic}
+            onSelectAudio={(uri, nextTitle) => {
+              setCustomAudioUri(uri);
+              setCustomAudioTitle(nextTitle);
+            }}
+            onChangeVolume={(vol) => {
+              setAudioVolume(vol);
+              if (vol > 0 && muteMusic) setMuteMusic(false);
+            }}
+            onToggleMute={() => setMuteMusic((prev) => !prev)}
+          />
         ) : (
           <>
         <View style={styles.outroSection}>
@@ -2483,6 +2622,55 @@ export default function TemplateEditorScreen() {
         </View>
       </Modal>
 
+      <Modal
+        visible={unsupportedVideoCount > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUnsupportedVideoCount(0)}
+      >
+        <View style={styles.unsupportedVideoBackdrop}>
+          <View style={styles.unsupportedVideoCard}>
+            <LinearGradient
+              colors={["#fff7ed", "#fffbeb"]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.unsupportedVideoHeader}
+            >
+              <View style={styles.unsupportedVideoIcon}>
+                <Film size={23} color="#c2410c" />
+                <View style={styles.unsupportedVideoAlertBadge}>
+                  <AlertCircle size={13} color="#FFFFFF" />
+                </View>
+              </View>
+              <Text style={styles.unsupportedVideoTitle}>
+                Video clip{unsupportedVideoCount === 1 ? "" : "s"} removed
+              </Text>
+              <Text style={styles.unsupportedVideoSubtitle}>
+                {unsupportedVideoCount} selected video
+                {unsupportedVideoCount === 1 ? " was" : "s were"} removed
+                automatically to keep the preview stable.
+              </Text>
+            </LinearGradient>
+
+            <View style={styles.unsupportedVideoBody}>
+              <View style={styles.unsupportedVideoInfo}>
+                <CheckCircle2 size={17} color="#059669" />
+                <Text style={styles.unsupportedVideoInfoText}>
+                  Any photos you selected were kept. Choose photos for these
+                  template slots.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setUnsupportedVideoCount(0)}
+                style={styles.unsupportedVideoButton}
+              >
+                <Text style={styles.unsupportedVideoButtonText}>Got it</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <MediaCropModal
         visible={cropSlotIndex !== null}
         uri={
@@ -2720,6 +2908,10 @@ export default function TemplateEditorScreen() {
                 mediaUris={previewMediaUris}
                 mediaTypes={previewMediaTypes}
                 mediaTrimRanges={previewMediaTrimRanges}
+                featureVideoUri={featureVideoUri}
+                customAudioUri={customAudioUri}
+                audioVolume={audioVolume}
+                muteMusic={muteMusic}
                 playing={playing && showFullscreenPreview}
                 seekFrame={seekFrame}
                 seekRequestId={seekRequestId}
@@ -2756,13 +2948,21 @@ export default function TemplateEditorScreen() {
         visible={showResolutionModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowResolutionModal(false)}
+        onRequestClose={() => {
+          setShowResolutionModal(false);
+          setResolutionPickerForExport(false);
+        }}
       >
         <View style={styles.promptBackdrop}>
           <View style={styles.resCard}>
             <View style={styles.resHeader}>
               <Text style={styles.resTitle}>Export Quality</Text>
-              <Pressable onPress={() => setShowResolutionModal(false)}>
+              <Pressable
+                onPress={() => {
+                  setShowResolutionModal(false);
+                  setResolutionPickerForExport(false);
+                }}
+              >
                 <X size={18} color="#52525b" />
               </Pressable>
             </View>
@@ -2774,11 +2974,17 @@ export default function TemplateEditorScreen() {
                   onPress={() => {
                     setSelectedResolution(opt.id);
                     setShowResolutionModal(false);
+                    if (resolutionPickerForExport) {
+                      setResolutionPickerForExport(false);
+                      void startExportFlow();
+                    }
                   }}
                   style={[styles.resOption, active && styles.resOptionActive]}
                 >
                   <View>
-                    <Text style={styles.resOptionTitle}>{opt.label}</Text>
+                    <Text style={styles.resOptionTitle}>
+                      {opt.id.toUpperCase()} · {opt.width} × {opt.height} ({opt.label})
+                    </Text>
                     <Text style={styles.resOptionDesc}>{opt.desc}</Text>
                   </View>
                   {active && <Check size={16} color="#7c3aed" />}
@@ -2815,6 +3021,15 @@ export default function TemplateEditorScreen() {
       </Modal>
 
       {/* Export Success Modal ("Video Downloaded!") */}
+      <ExportProgressModal
+        visible={isExporting}
+        progress={exportProgress}
+        resolution={selectedResolution.toUpperCase()}
+        dimensions={`${selectedResolutionOption.width} × ${selectedResolutionOption.height}`}
+        onCancel={handleCancelExport}
+        cancelDisabled={!exportJobId}
+      />
+
       <Modal
         visible={exportedFileModal !== null}
         transparent
@@ -3413,6 +3628,98 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
+  unsupportedVideoBackdrop: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 22,
+    backgroundColor: "rgba(15,23,42,0.72)",
+  },
+  unsupportedVideoCard: {
+    width: "100%",
+    maxWidth: 380,
+    overflow: "hidden",
+    borderRadius: 24,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+  },
+  unsupportedVideoHeader: {
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingTop: 26,
+    paddingBottom: 20,
+  },
+  unsupportedVideoIcon: {
+    width: 62,
+    height: 62,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#fed7aa",
+    backgroundColor: "rgba(255,255,255,0.85)",
+  },
+  unsupportedVideoAlertBadge: {
+    position: "absolute",
+    right: -5,
+    bottom: -4,
+    width: 23,
+    height: 23,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+    backgroundColor: "#ea580c",
+  },
+  unsupportedVideoTitle: {
+    color: "#0f172a",
+    fontSize: 19,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  unsupportedVideoSubtitle: {
+    marginTop: 7,
+    color: "#64748b",
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  unsupportedVideoBody: {
+    padding: 20,
+    gap: 16,
+  },
+  unsupportedVideoInfo: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
+    padding: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: "#a7f3d0",
+    backgroundColor: "#ecfdf5",
+  },
+  unsupportedVideoInfoText: {
+    flex: 1,
+    color: "#065f46",
+    fontSize: 11,
+    fontWeight: "700",
+    lineHeight: 17,
+  },
+  unsupportedVideoButton: {
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 13,
+    backgroundColor: "#7c3aed",
+  },
+  unsupportedVideoButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "900",
+  },
   editBottomBar: {
     flexDirection: "row",
     gap: 8,
@@ -3707,7 +4014,11 @@ const styles = StyleSheet.create({
     borderColor: "#e2e8f0",
   },
   videoPlaceholder: {
-    ...StyleSheet.absoluteFill,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#0f172a",
@@ -3732,7 +4043,11 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
   emptySlotOverlay: {
-    ...StyleSheet.absoluteFill,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
     alignItems: "center",
     justifyContent: "center",
     gap: 4,

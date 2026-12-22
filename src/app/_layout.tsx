@@ -1,6 +1,12 @@
+import { useCallback, useEffect, useState } from "react";
+import { useEventListener } from "expo";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StyleSheet, View } from "react-native";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ensureSkiaFontsLoaded } from "../engine/skiaFonts";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { InviteFriendsModal } from "../components/InviteFriendsModal";
 import {
@@ -9,6 +15,63 @@ import {
 } from "../components/ReferralFlowModal";
 import { AppErrorBoundary } from "../components/AppErrorBoundary";
 import { GlobalStatusModal } from "../components/GlobalStatusModal";
+
+// Keep the blank native splash up until the video has a frame to show
+void SplashScreen.preventAutoHideAsync();
+const hideNativeSplash = () => void SplashScreen.hideAsync();
+
+function StartupVideoSplash() {
+  const [visible, setVisible] = useState(true);
+  const player = useVideoPlayer(
+    require("../../assets/ctrm splash screen.mp4"),
+    (instance) => {
+      instance.loop = false;
+      instance.muted = true;
+      instance.play();
+    },
+  );
+  const dismiss = useCallback(() => {
+    hideNativeSplash();
+    setVisible(false);
+    player.pause();
+  }, [player]);
+
+  useEventListener(player, "playToEnd", dismiss);
+  useEventListener(player, "statusChange", ({ status, error }) => {
+    if (status === "readyToPlay") player.play();
+    if (status === "error") {
+      console.warn("[splash] video failed", error?.message);
+      dismiss();
+    }
+  });
+
+  useEffect(() => {
+    const fallback = setTimeout(dismiss, 15000);
+    // Never stay on the native splash if the first frame is not reported
+    const reveal = setTimeout(hideNativeSplash, 3000);
+    player.play();
+    return () => {
+      clearTimeout(fallback);
+      clearTimeout(reveal);
+      player.pause();
+    };
+  }, [dismiss, player]);
+
+  if (!visible) return null;
+
+  return (
+    <View style={styles.splashOverlay}>
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="contain"
+        nativeControls={false}
+        surfaceType="textureView"
+        onFirstFrameRender={hideNativeSplash}
+      />
+    </View>
+  );
+}
 
 function GlobalAuthModals() {
   const {
@@ -36,13 +99,17 @@ function GlobalAuthModals() {
         isOpen={referralCelebration.isOpen}
         onClose={closeReferralCelebration}
         referrerFirstName={referralCelebration.referrerFirstName}
-        creditsAdded={referralCelebration.rewarded ? 3 : 0}
+        rewarded={referralCelebration.rewarded}
       />
     </>
   );
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    void ensureSkiaFontsLoaded();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
@@ -68,7 +135,23 @@ export default function RootLayout() {
 
         <GlobalAuthModals />
         <GlobalStatusModal />
+        <StartupVideoSplash />
       </AuthProvider>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  splashOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#000000",
+    elevation: 9999,
+    zIndex: 9999,
+  },
+});

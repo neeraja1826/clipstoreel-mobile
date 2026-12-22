@@ -160,7 +160,8 @@ export const ReferralEntryModal: React.FC<ReferralEntryModalProps> = ({
             </View>
             <Text style={styles.entryTitle}>Have an invite code?</Text>
             <Text style={styles.entrySubtitle}>
-              Claim +3 free bonus credits on top of your starter exports.
+              Your friend gets +1 free watermark-free export when you join
+              using their code.
             </Text>
           </LinearGradient>
 
@@ -190,9 +191,8 @@ export const ReferralEntryModal: React.FC<ReferralEntryModalProps> = ({
               <View style={styles.validBanner}>
                 <CheckCircle2 size={15} color="#059669" />
                 <Text style={styles.validText}>
-                  Invited by{" "}
-                  <Text style={styles.validBold}>{validatedName}</Text> • You
-                  get +3 bonus credits!
+                  <Text style={styles.validBold}>{validatedName}</Text> will
+                  receive +1 free clean export when you join.
                 </Text>
               </View>
             )}
@@ -227,7 +227,7 @@ export const ReferralEntryModal: React.FC<ReferralEntryModalProps> = ({
                     <Gift size={16} color="#ffffff" />
                     <Text style={styles.ctaText}>
                       {session
-                        ? "Claim +3 Bonus Credits"
+                        ? "Apply Referral Code"
                         : "Continue & Sign Up Free"}
                     </Text>
                     <ArrowRight size={15} color="#ffffff" />
@@ -246,12 +246,12 @@ interface ReferralCelebrationModalProps {
   isOpen: boolean;
   onClose: () => void;
   referrerFirstName: string;
-  creditsAdded: number;
+  rewarded: boolean;
 }
 
 export const ReferralCelebrationModal: React.FC<
   ReferralCelebrationModalProps
-> = ({ isOpen, onClose, referrerFirstName, creditsAdded }) => {
+> = ({ isOpen, onClose, referrerFirstName, rewarded }) => {
   return (
     <Modal
       visible={isOpen}
@@ -281,11 +281,22 @@ export const ReferralCelebrationModal: React.FC<
           </LinearGradient>
 
           <Text style={styles.celebrateTitle}>
-            +{creditsAdded} Bonus Credits!
+            {rewarded ? "Your friend got +1 free export!" : "Referral linked!"}
           </Text>
           <Text style={styles.celebrateSubtitle}>
-            Thanks to <Text style={styles.validBold}>{referrerFirstName}</Text>'s
-            invite, {creditsAdded} extra exports were just added to your account.
+            {rewarded ? (
+              <>
+                Thanks for joining with{" "}
+                <Text style={styles.validBold}>{referrerFirstName}</Text>&apos;s
+                invite — they received +1 free watermark-free export.
+              </>
+            ) : (
+              <>
+                Your account is linked to{" "}
+                <Text style={styles.validBold}>{referrerFirstName}</Text>&apos;s
+                invite.
+              </>
+            )}
           </Text>
 
           <Pressable

@@ -86,6 +86,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [previewMuted, setPreviewMuted] = useState(false);
+  const thumbnailUri = resolveMediaUri(item.thumbnail) ?? item.thumbnail;
   const previewUri = resolveMediaUri(item.previewVideo);
 
   useEffect(() => {
@@ -153,7 +154,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     >
       <View style={styles.artwork}>
         <Image
-          source={{ uri: item.thumbnail }}
+          source={{ uri: thumbnailUri }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
         />
@@ -165,6 +166,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
               playing
               muted={previewMuted}
               onReady={() => setIsVideoReady(true)}
+              preferExpoVideo
             />
           </View>
         )}

@@ -4,6 +4,14 @@ import type { TemplateSpecV2 } from "../engine/templateSpecV2";
 export type { TemplateSpecV1 } from "../engine/templateSpec";
 export type { AnyTemplateSpec, TemplateSpecV2 } from "../engine/templateSpecV2";
 
+export interface TemplateFeatureVideoConfig {
+  defaultVideoUrl: string;
+  heading: string;
+  replaceLabel: string;
+  uploadLabel: string;
+  accentColor: "indigo" | "teal" | "violet";
+}
+
 export interface TemplateItem {
   id: string;
   title: string;
@@ -32,6 +40,8 @@ export interface TemplateItem {
   isFeatured: boolean;
   isTrending: boolean;
   isMobileReady: boolean;
+  preferWebLegacy?: boolean;
+  featureVideo?: TemplateFeatureVideoConfig;
   displayOrder: number | null;
   updatedAt: string;
 }

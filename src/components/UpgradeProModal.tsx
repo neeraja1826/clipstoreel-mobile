@@ -546,7 +546,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
                     >
                       <Gift size={14} color="#059669" />
                       <Text style={styles.inviteLinkText}>
-                        Or invite a friend & earn +3 clean credits free
+                        Invite a friend and earn +1 free clean export
                       </Text>
                     </Pressable>
                   )}

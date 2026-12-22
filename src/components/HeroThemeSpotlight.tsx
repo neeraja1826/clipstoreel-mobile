@@ -183,7 +183,7 @@ const DeckCard: React.FC<DeckCardProps> = ({
         ]}
       >
         <Image
-          source={{ uri: item.thumbnail }}
+          source={{ uri: resolveMediaUri(item.thumbnail) ?? item.thumbnail }}
           style={[
             StyleSheet.absoluteFill,
             {

@@ -212,7 +212,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async () => {
-    const redirectTo = Linking.createURL("auth/callback");
+    const redirectTo = Linking.createURL("auth/callback", {
+      scheme: "clipstoreel",
+    });
 
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",

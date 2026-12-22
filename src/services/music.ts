@@ -10,12 +10,14 @@ export type MusicTrack = {
 };
 
 export function getMusicTracks(query = "", offset = 0, limit = 15) {
-  const params = new URLSearchParams({
-    offset: String(offset),
-    limit: String(limit),
-  });
-  if (query.trim()) params.set("q", query.trim());
+  // Build the query string by hand: React Native's URLSearchParams polyfill
+  // does not implement every method on all runtimes.
+  const parts = [
+    `offset=${encodeURIComponent(String(offset))}`,
+    `limit=${encodeURIComponent(String(limit))}`,
+  ];
+  if (query.trim()) parts.push(`q=${encodeURIComponent(query.trim())}`);
   return apiRequest<{ tracks: MusicTrack[]; hasMore: boolean }>(
-    `/api/music?${params.toString()}`,
+    `/api/music?${parts.join("&")}`,
   );
 }

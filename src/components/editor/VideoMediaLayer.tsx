@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { FilteredVideoView } from "../../../modules/video-export/src";
+import { runSafely } from "../../features/editor/previewGuards";
 
 type Props = {
   uri: string;
@@ -12,7 +13,7 @@ type Props = {
   seekPositionSeconds?: number;
   seekToken?: string;
   trimStartSeconds?: number;
-  trimEndSeconds?: number;
+  trimEndSeconds?: number | null;
   filterMatrix?: number[];
   clipPath?: {
     type: "polygon" | "rect" | "circle";
@@ -49,7 +50,17 @@ type Props = {
   } | null;
   wipeProgress?: number | null;
   cellRect?: number[];
+  preferExpoVideo?: boolean;
 };
+
+/**
+ * Set EXPO_PUBLIC_FORCE_EXPO_VIDEO=true to bypass the native GL video view and
+ * use expo-video everywhere (no GPU filters / clip paths, but the video shows).
+ */
+const FORCE_EXPO_VIDEO = process.env.EXPO_PUBLIC_FORCE_EXPO_VIDEO === "true";
+
+/** If the native view reports no first frame within this time, fall back. */
+const NATIVE_FIRST_FRAME_TIMEOUT_MS = 4000;
 
 function getVideoPlayerKey(player: object, uri: string): string {
   const sharedObjectId = Reflect.get(player, "__expo_shared_object_id__");
@@ -81,10 +92,31 @@ export default function VideoMediaLayer({
   framedCardConfig,
   wipeProgress,
   cellRect,
+  preferExpoVideo = false,
 }: Props) {
   const [nativeFailedUri, setNativeFailedUri] = useState<string | null>(null);
+  const [nativeReadyUri, setNativeReadyUri] = useState<string | null>(null);
+  const useNative =
+    !preferExpoVideo &&
+    !FORCE_EXPO_VIDEO &&
+    Platform.OS === "android" &&
+    Boolean(FilteredVideoView) &&
+    nativeFailedUri !== uri;
+
+  useEffect(() => {
+    if (!useNative || nativeReadyUri === uri) return;
+    const timer = setTimeout(() => {
+      console.warn(
+        "VIDEO PREVIEW: native view produced no frame, falling back to expo-video",
+        uri,
+      );
+      setNativeFailedUri(uri);
+    }, NATIVE_FIRST_FRAME_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [useNative, nativeReadyUri, uri]);
 
   if (
+    useNative &&
     Platform.OS === "android" &&
     FilteredVideoView &&
     nativeFailedUri !== uri
@@ -97,7 +129,7 @@ export default function VideoMediaLayer({
         seekPositionSeconds={seekPositionSeconds}
         seekToken={seekToken}
         trimStartSeconds={trimStartSeconds}
-        trimEndSeconds={trimEndSeconds}
+        trimEndSeconds={trimEndSeconds ?? null}
         filterMatrix={filterMatrix ?? []}
         clipPath={clipPath}
         objectPosition={objectPosition}
@@ -113,7 +145,10 @@ export default function VideoMediaLayer({
         wipeProgress={wipeProgress}
         cellRect={cellRect ?? [0, 0, 1, 1]}
         style={StyleSheet.absoluteFill}
-        onVideoReady={onReady}
+        onVideoReady={() => {
+          setNativeReadyUri(uri);
+          onReady?.();
+        }}
         onVideoError={(event: {
           nativeEvent?: { message?: string };
         }) => {
@@ -136,7 +171,7 @@ export default function VideoMediaLayer({
       seekPositionSeconds={seekPositionSeconds}
       seekToken={seekToken}
       trimStartSeconds={trimStartSeconds}
-      trimEndSeconds={trimEndSeconds}
+      trimEndSeconds={trimEndSeconds ?? undefined}
     />
   );
 }
@@ -167,26 +202,37 @@ function ExpoVideoMediaLayer({
   }, [player, onReady]);
 
   useEffect(() => {
-    player.currentTime = Math.max(
-      trimStartSeconds,
-      seekPositionRef.current,
-    );
+    runSafely(() => {
+      player.currentTime = Math.max(
+        trimStartSeconds,
+        seekPositionRef.current,
+      );
+    });
   }, [player, seekToken, trimStartSeconds]);
 
   useEffect(() => {
-    if (playing) {
-      player.play();
-    } else {
-      player.pause();
-    }
+    runSafely(() => {
+      if (playing) {
+        player.play();
+      } else {
+        player.pause();
+      }
+    });
   }, [playing, player]);
 
   useEffect(() => {
-    player.muted = muted;
+    runSafely(() => {
+      player.muted = muted;
+    });
   }, [muted, player]);
 
   useEffect(() => {
-    player.loop = trimEndSeconds == null;
+    const updated = runSafely(() => {
+      player.loop = trimEndSeconds == null;
+    });
+    if (!updated) {
+      return;
+    }
     if (
       !playing ||
       trimEndSeconds == null ||
@@ -196,9 +242,11 @@ function ExpoVideoMediaLayer({
     }
 
     const interval = setInterval(() => {
-      if (player.currentTime >= trimEndSeconds - 0.05) {
-        player.currentTime = trimStartSeconds;
-      }
+      runSafely(() => {
+        if (player.currentTime >= trimEndSeconds - 0.05) {
+          player.currentTime = trimStartSeconds;
+        }
+      });
     }, 100);
     return () => clearInterval(interval);
   }, [player, playing, trimEndSeconds, trimStartSeconds]);
@@ -211,6 +259,7 @@ function ExpoVideoMediaLayer({
         style={styles.video}
         contentFit="cover"
         nativeControls={false}
+        surfaceType="textureView"
       />
     </View>
   );
@@ -218,10 +267,18 @@ function ExpoVideoMediaLayer({
 
 const styles = StyleSheet.create({
   container: {
-    ...StyleSheet.absoluteFill,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
     overflow: "hidden",
   },
   video: {
-    ...StyleSheet.absoluteFill,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
   },
 });

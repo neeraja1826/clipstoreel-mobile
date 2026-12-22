@@ -562,19 +562,30 @@ class MyModuleModule : Module() {
                 }
             }
 
-            framePaths.forEachIndexed { index, framePath ->
-                throwIfCancelled(cancelled)
-                val bitmap = decodeFrame(framePath, width, height)
-                try {
+            var lastDecodedPath: String? = null
+            var lastDecodedBitmap: Bitmap? = null
+            try {
+                framePaths.forEachIndexed { index, framePath ->
+                    throwIfCancelled(cancelled)
+                    val bitmap = if (framePath == lastDecodedPath && lastDecodedBitmap != null) {
+                        lastDecodedBitmap!!
+                    } else {
+                        lastDecodedBitmap?.recycle()
+                        lastDecodedBitmap = null
+                        val fresh = decodeFrame(framePath, width, height)
+                        lastDecodedPath = framePath
+                        lastDecodedBitmap = fresh
+                        fresh
+                    }
                     val presentationTimeNs =
                         index.toLong() * 1_000_000_000L / fps
                     eglInput!!.drawFrame(bitmap, presentationTimeNs)
-                } finally {
-                    bitmap.recycle()
-                }
 
-                drainEncoder(false)
-                sendProgress(jobId, index + 1, framePaths.size)
+                    drainEncoder(false)
+                    sendProgress(jobId, index + 1, framePaths.size)
+                }
+            } finally {
+                lastDecodedBitmap?.recycle()
             }
 
             drainEncoder(true)
@@ -636,7 +647,10 @@ class MyModuleModule : Module() {
                     }
                 }
             }
-            if (cleanupFailures.isNotEmpty()) {
+            // Only surface cleanup problems when the export itself succeeded;
+            // otherwise they would replace the original error and defeat the
+            // HEVC -> AVC fallback in encodeVideo().
+            if (cleanupFailures.isNotEmpty() && completed) {
                 val cleanupError = IllegalStateException(
                     "Unable to clean up all video export resources.",
                     cleanupFailures.first(),
@@ -1628,12 +1642,42 @@ class MyModuleModule : Module() {
                     timeUs
                 }
 
+            // getScaledFrameAtTime scales to EXACTLY the requested size, which
+            // would stretch the clip. Compute an aspect-preserving size first.
+            val rotation = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            val rawWidth = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()
+            val rawHeight = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()
+            val sourceWidth = if (rotation % 180 == 0) rawWidth else rawHeight
+            val sourceHeight = if (rotation % 180 == 0) rawHeight else rawWidth
+            val (targetWidth, targetHeight) =
+                if (sourceWidth != null && sourceHeight != null &&
+                    sourceWidth > 0 && sourceHeight > 0
+                ) {
+                    val fit = minOf(
+                        1f,
+                        maxWidth.toFloat() / sourceWidth,
+                        maxHeight.toFloat() / sourceHeight,
+                    )
+                    Pair(
+                        (sourceWidth * fit).toInt().coerceAtLeast(1),
+                        (sourceHeight * fit).toInt().coerceAtLeast(1),
+                    )
+                } else {
+                    Pair(maxWidth, maxHeight)
+                }
+
             bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     normalizedTimeUs,
                     MediaMetadataRetriever.OPTION_CLOSEST,
-                    maxWidth,
-                    maxHeight,
+                    targetWidth,
+                    targetHeight,
                 )
             } else {
                 retriever.getFrameAtTime(
@@ -1662,8 +1706,16 @@ class MyModuleModule : Module() {
 
             val outputFile = File(toLocalPath(outputPath))
             outputFile.parentFile?.mkdirs()
+            val useJpeg = outputPath.endsWith(".jpg", ignoreCase = true) ||
+                outputPath.endsWith(".jpeg", ignoreCase = true)
+            val compressFormat = if (useJpeg) {
+                Bitmap.CompressFormat.JPEG
+            } else {
+                Bitmap.CompressFormat.PNG
+            }
+            val compressQuality = if (useJpeg) 92 else 100
             FileOutputStream(outputFile).use { output ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                if (!bitmap.compress(compressFormat, compressQuality, output)) {
                     throw IllegalStateException("Unable to encode decoded video frame.")
                 }
             }

@@ -1,4 +1,5 @@
 import {
+  BlendMode,
   ClipOp,
   PaintStyle,
   Skia,
@@ -15,6 +16,19 @@ import {
 import { getFilterMatrixForFrame } from "./filterMatrices";
 import { FRAMED_CARD_STYLE } from "../constants/framedCard";
 import { EXPORT_CONTRACT } from "../constants/exportProfiles";
+import { V1_EFFECT_STYLE, getV1CutEffects } from "./v1Effects";
+import { drawV1TextOverlays } from "./v1TextOverlay";
+import { drawVacchindiamma } from "./legacy/vacchindiamma";
+import { drawCustomV1Scene } from "./v1/v1SceneDispatcher";
+import {
+  buildColorFilterMatrix,
+  clamp,
+  drawCoverImage,
+  drawCutLightFx,
+  drawGoldenHourWash,
+  drawScreenFlash,
+  lerp,
+} from "./v1/v1SkiaPrimitives";
 
 import {
   getLayoutCells,
@@ -26,6 +40,10 @@ type DrawTemplateFrameOptions = {
   frame: number;
   images: (SkImage | null)[];
   previousImages?: (SkImage | null)[];
+  featureVideoImage?: SkImage | null;
+  fixedMediaImages?: Record<string, SkImage | null>;
+  flowerImage?: SkImage | null;
+  textValues?: Record<string, string>;
   showWatermark?: boolean;
 };
 
@@ -36,6 +54,154 @@ type SkiaCanvas = ReturnType<
 >;
 
 const fontManager = Skia.FontMgr.System();
+
+function safeColor(value: string, fallback = "#000000") {
+  try {
+    return Skia.Color(value);
+  } catch {
+    return Skia.Color(fallback);
+  }
+}
+
+function drawRadialGlow(
+  canvas: SkiaCanvas,
+  cx: number,
+  cy: number,
+  radius: number,
+  colors: readonly string[],
+  positions: readonly number[],
+  opacity: number,
+  blendMode?: BlendMode,
+) {
+  if (!(radius > 0) || !(opacity > 0)) return;
+  const shader = Skia.Shader.MakeRadialGradient(
+    { x: cx, y: cy },
+    radius,
+    colors.map((color) => safeColor(color)),
+    [...positions],
+    TileMode.Clamp,
+  );
+  const paint = Skia.Paint();
+  paint.setAntiAlias(true);
+  paint.setShader(shader);
+  paint.setAlphaf(Math.max(0, Math.min(1, opacity)));
+  if (blendMode !== undefined) paint.setBlendMode(blendMode);
+  canvas.drawCircle(cx, cy, radius, paint);
+  paint.dispose();
+  shader.dispose();
+}
+
+function drawFullFrameEffects(
+  canvas: SkiaCanvas,
+  spec: TemplateSpecV1,
+  effects: ReturnType<typeof getV1CutEffects>,
+  width: number,
+  height: number,
+) {
+  const diagonalRadius = Math.hypot(width, height) * 0.5;
+
+  if (effects.cameraFlashOpacity > 0) {
+    const paint = Skia.Paint();
+    paint.setColor(safeColor(V1_EFFECT_STYLE.cameraFlashColor));
+    paint.setAlphaf(effects.cameraFlashOpacity);
+    canvas.drawRect(Skia.XYWHRect(0, 0, width, height), paint);
+    paint.dispose();
+  }
+
+  if (effects.goldenSunlightOpacity > 0) {
+    const sunlight = V1_EFFECT_STYLE.goldenSunlight;
+    drawRadialGlow(
+      canvas,
+      width * 0.5,
+      height * sunlight.centerYRatio,
+      diagonalRadius *
+        (1 + sunlight.radiusScaleGrowth * effects.goldenSunlightGrowth),
+      sunlight.colors,
+      sunlight.positions,
+      effects.goldenSunlightOpacity,
+      BlendMode.Screen,
+    );
+  }
+
+  if (effects.filmBurnOpacity > 0) {
+    const burn = V1_EFFECT_STYLE.filmBurn;
+    const originX = width * burn.centerXRatio;
+    const originY = height * burn.centerYRatio;
+    canvas.save();
+    canvas.translate(originX + effects.filmBurnTranslateXRatio * width, originY);
+    canvas.scale(burn.scale, burn.scale);
+    canvas.translate(-originX, -originY);
+    drawRadialGlow(
+      canvas,
+      originX,
+      originY,
+      diagonalRadius,
+      burn.colors,
+      burn.positions,
+      effects.filmBurnOpacity,
+      BlendMode.Screen,
+    );
+    canvas.restore();
+  }
+
+  if (effects.emeraldAura) {
+    drawRadialGlow(
+      canvas,
+      width / 2,
+      height / 2,
+      diagonalRadius,
+      V1_EFFECT_STYLE.emeraldAura.colors,
+      V1_EFFECT_STYLE.emeraldAura.positions,
+      1,
+      BlendMode.Screen,
+    );
+  }
+
+  if (effects.crimsonNoir) {
+    drawRadialGlow(
+      canvas,
+      width / 2,
+      height / 2,
+      diagonalRadius,
+      V1_EFFECT_STYLE.crimsonNoir.colors,
+      V1_EFFECT_STYLE.crimsonNoir.positions,
+      1,
+    );
+  }
+
+  if (effects.themeAuraColor) {
+    const aura = V1_EFFECT_STYLE.themeAura;
+    drawRadialGlow(
+      canvas,
+      width * aura.centerXRatio,
+      height * aura.centerYRatio,
+      Math.max(width, height) * aura.radiusScale,
+      [aura.innerColor, effects.themeAuraColor],
+      aura.positions,
+      effects.themeAuraOpacity,
+    );
+  }
+
+  if (effects.scanlines) {
+    const scan = V1_EFFECT_STYLE.scanlines;
+    const paint = Skia.Paint();
+    paint.setColor(safeColor(scan.color));
+    const pitch = height * scan.pitchRatio;
+    const thickness = height * scan.thicknessRatio;
+    for (let y = 0; y < height; y += pitch) {
+      canvas.drawRect(Skia.XYWHRect(0, y, width, thickness), paint);
+    }
+    paint.dispose();
+  }
+
+  if (effects.endFadeOpacity > 0) {
+    const paint = Skia.Paint();
+    paint.setColor(Skia.Color("#000000"));
+    paint.setAlphaf(effects.endFadeOpacity);
+    canvas.drawRect(Skia.XYWHRect(0, 0, width, height), paint);
+    paint.dispose();
+  }
+}
 
 function drawImageCover(
   canvas: SkiaCanvas,
@@ -250,12 +416,10 @@ function drawFramedCard(
     cardWidth,
     cardHeight,
   );
-  const cardClip = Skia.Path.RRect(
-    Skia.RRectXY(cardRect, radius, radius),
-  );
+  const cardClip = Skia.RRectXY(cardRect, radius, radius);
 
   canvas.save();
-  canvas.clipPath(cardClip, ClipOp.Intersect, true);
+  canvas.clipRRect(cardClip, ClipOp.Intersect, true);
   drawImageCover(
     canvas,
     image,
@@ -280,16 +444,92 @@ function drawFramedCard(
   borderPaint.setColor(
     Skia.Color(auraColor ?? FRAMED_CARD_STYLE.borderColor),
   );
-  canvas.drawPath(cardClip, borderPaint);
+  canvas.drawRRect(cardClip, borderPaint);
   borderPaint.dispose();
-  cardClip.dispose();
+}
+
+function drawWatermark(canvas: SkiaCanvas, width: number, height: number) {
+  const watermark = EXPORT_CONTRACT.watermark.layout;
+  const margin = width * watermark.margin / watermark.referenceWidth;
+  const cardWidth = width * watermark.width / watermark.referenceWidth;
+  const cardHeight = height * watermark.height / watermark.referenceHeight;
+  const cardX = width - margin - cardWidth;
+  const cardY = margin;
+  const radius = width * watermark.cornerRadius / watermark.referenceWidth;
+  const cardRect = Skia.XYWHRect(cardX, cardY, cardWidth, cardHeight);
+
+  const cardPaint = Skia.Paint();
+  cardPaint.setAntiAlias(true);
+  cardPaint.setColor(Skia.Color(watermark.backgroundColor));
+  cardPaint.setAlphaf(watermark.backgroundOpacity);
+  canvas.drawRRect(Skia.RRectXY(cardRect, radius, radius), cardPaint);
+  cardPaint.dispose();
+
+  const titlePaint = Skia.Paint();
+  titlePaint.setAntiAlias(true);
+  titlePaint.setColor(Skia.Color(watermark.textColor));
+  titlePaint.setAlphaf(watermark.titleOpacity);
+  const titleTypeface = fontManager.matchFamilyStyle(
+    "",
+    { weight: watermark.titleFontWeight },
+  );
+  const titleFont = Skia.Font(
+    titleTypeface,
+    width * watermark.titleFontSize / watermark.referenceWidth,
+  );
+  let titleX = cardX + width * watermark.horizontalPadding / watermark.referenceWidth;
+  for (const character of Array.from(EXPORT_CONTRACT.watermark.text)) {
+    canvas.drawText(
+      character,
+      titleX,
+      cardY + height * watermark.titleBaseline / watermark.referenceHeight,
+      titlePaint,
+      titleFont,
+    );
+    titleX += titleFont.measureText(character).width +
+      width * watermark.titleLetterSpacing / watermark.referenceWidth;
+  }
+
+  const subPaint = Skia.Paint();
+  subPaint.setAntiAlias(true);
+  subPaint.setColor(Skia.Color(watermark.textColor));
+  subPaint.setAlphaf(watermark.subtitleOpacity);
+  const subtitleTypeface = fontManager.matchFamilyStyle(
+    "",
+    { weight: watermark.subtitleFontWeight },
+  );
+  const subFont = Skia.Font(
+    subtitleTypeface,
+    width * watermark.subtitleFontSize / watermark.referenceWidth,
+  );
+  canvas.drawText(
+    EXPORT_CONTRACT.website.replace(/^https?:\/\//, ""),
+    cardX + width * watermark.horizontalPadding / watermark.referenceWidth,
+    cardY + height * watermark.subtitleBaseline / watermark.referenceHeight,
+    subPaint,
+    subFont,
+  );
+
+  titleFont.dispose();
+  subFont.dispose();
+  titlePaint.dispose();
+  subPaint.dispose();
 }
 
 export function drawTemplateFrame(
   canvas: SkiaCanvas,
   options: DrawTemplateFrameOptions,
 ) {
-  const { spec, frame, images, showWatermark = false } = options;
+  const {
+    spec,
+    frame,
+    images,
+    featureVideoImage = null,
+    fixedMediaImages = {},
+    flowerImage,
+    textValues = {},
+    showWatermark = false,
+  } = options;
   const previousImages = options.previousImages ?? images;
 
   const width = spec.width;
@@ -297,6 +537,26 @@ export function drawTemplateFrame(
 
   if (width <= 0 || height <= 0) {
     throw new Error("Invalid template dimensions");
+  }
+
+  if (spec.id === "vacchindiamma") {
+    drawVacchindiamma(canvas, frame, images, width, height, flowerImage ?? null);
+    if (showWatermark) drawWatermark(canvas, width, height);
+    return;
+  }
+
+  if (
+    drawCustomV1Scene(canvas, {
+      spec,
+      frame,
+      images,
+      featureVideoImage,
+      fixedMediaImages,
+      textValues,
+    })
+  ) {
+    if (showWatermark) drawWatermark(canvas, width, height);
+    return;
   }
 
   const state = getFrameState(spec, frame);
@@ -312,6 +572,120 @@ export function drawTemplateFrame(
   if (!state) return;
 
   const { cut, transition } = state;
+
+  // Handle direct overrides (fixedMediaSrc / usesFeatureVideo / crossfade / pendulum / brightness)
+  const resolvedCutImg = cut.fixedMediaSrc
+    ? (fixedMediaImages[cut.fixedMediaSrc] ?? null)
+    : cut.usesFeatureVideo
+      ? featureVideoImage
+      : null;
+  if (
+    cut.fixedMediaSrc ||
+    cut.usesFeatureVideo ||
+    cut.crossfadeInFrames ||
+    cut.transformOrigin === "bottom" ||
+    cut.scaleStart !== undefined ||
+    cut.brightnessStart !== undefined ||
+    cut.contrastStart !== undefined
+  ) {
+    const dur = Math.max(1, state.duration);
+    const t = clamp(state.localFrame / dur, 0, 1);
+
+    if (cut.crossfadeInFrames && cut.crossfadeInFrames > 0 && state.localFrame < cut.crossfadeInFrames) {
+      const prev = getPreviousCutState(spec, state.cutIndex);
+      if (prev) {
+        const prevImg = prev.cut.fixedMediaSrc
+          ? (fixedMediaImages[prev.cut.fixedMediaSrc] ?? null)
+          : prev.cut.usesFeatureVideo
+            ? featureVideoImage
+            : (previousImages[prev.slotIndex] ?? null);
+        const prevT = clamp(prev.localFrame / Math.max(1, prev.duration), 0, 1);
+        const prevSc =
+          prev.cut.scaleStart !== undefined && prev.cut.scaleEnd !== undefined
+            ? lerp(prev.cut.scaleStart, prev.cut.scaleEnd, prevT)
+            : 1.05;
+        drawCoverImage(canvas, prevImg, 0, 0, width, height, { scale: prevSc });
+      }
+    }
+
+    const activeImg = resolvedCutImg ?? images[cut.slotIndex] ?? null;
+    const crossfadeOp =
+      cut.crossfadeInFrames && cut.crossfadeInFrames > 0
+        ? clamp(state.localFrame / cut.crossfadeInFrames, 0, 1)
+        : 1;
+    const op = Math.min(transition.opacity, crossfadeOp);
+    const scale =
+      cut.scaleStart !== undefined && cut.scaleEnd !== undefined
+        ? lerp(cut.scaleStart, cut.scaleEnd, t)
+        : state.motion.scale;
+    const rotDeg =
+      cut.pendulumAngleDeg !== undefined
+        ? lerp(cut.pendulumAngleDeg, 0, clamp(state.localFrame / Math.min(12, dur), 0, 1))
+        : state.motion.rotateDeg;
+    const brightness =
+      cut.brightnessStart !== undefined && cut.brightnessEnd !== undefined
+        ? lerp(
+            cut.brightnessStart,
+            cut.brightnessEnd,
+            clamp(state.localFrame / Math.max(1, cut.brightnessFrames ?? dur), 0, 1),
+          )
+        : 1;
+    const contrast =
+      cut.contrastStart !== undefined && cut.contrastEnd !== undefined
+        ? lerp(
+            cut.contrastStart,
+            cut.contrastEnd,
+            clamp(state.localFrame / Math.max(1, cut.contrastFrames ?? dur), 0, 1),
+          )
+        : 1;
+    const mat =
+      brightness !== 1 || contrast !== 1
+        ? buildColorFilterMatrix({ brightness, contrast })
+        : undefined;
+
+    drawCoverImage(canvas, activeImg, 0, 0, width, height, {
+      opacity: op,
+      blur: transition.blur,
+      matrix: mat,
+      scale: scale * transition.extraScale,
+      rotateDeg: rotDeg,
+      translateX: state.motion.translateX + transition.translateX,
+      translateY: state.motion.translateY + transition.translateY,
+      originYRatio: cut.transformOrigin === "bottom" ? 1 : 0.5,
+    });
+
+    if (transition.flashOpacity > 0) {
+      drawScreenFlash(
+        canvas,
+        width,
+        height,
+        transition.flashColor,
+        transition.flashOpacity,
+        Boolean(cut.flashBlendScreen),
+      );
+    }
+    if (cut.lightFx && cut.lightFx !== "none") {
+      drawCutLightFx(
+        canvas,
+        width,
+        height,
+        cut.lightFx,
+        state.localFrame,
+        cut.lightFxFrames ?? 18,
+        cut.lightFxIntensity ?? 0.9,
+      );
+    }
+    if (spec.goldenHourWash) {
+      drawGoldenHourWash(canvas, width, height);
+    }
+    const fx = getV1CutEffects(spec, cut, frame);
+    if (fx.endFadeOpacity > 0) {
+      drawScreenFlash(canvas, width, height, spec.endFadeOutColor ?? "#000000", fx.endFadeOpacity);
+    }
+    drawV1TextOverlays(canvas, spec, frame, textValues);
+    if (showWatermark) drawWatermark(canvas, width, height);
+    return;
+  }
 
   const layout = cut.layout ?? "full";
 
@@ -472,72 +846,14 @@ export function drawTemplateFrame(
     paint.dispose();
   }
 
-  if (showWatermark) {
-    const watermark = EXPORT_CONTRACT.watermark.layout;
-    const scaleY = height / watermark.referenceHeight;
-    const margin = width * watermark.margin / watermark.referenceWidth;
-    const cardWidth = width * watermark.width / watermark.referenceWidth;
-    const cardHeight = height * watermark.height / watermark.referenceHeight;
-    const cardX = width - margin - cardWidth;
-    const cardY = margin;
-    const radius = width * watermark.cornerRadius / watermark.referenceWidth;
-    const cardRect = Skia.XYWHRect(cardX, cardY, cardWidth, cardHeight);
+  drawFullFrameEffects(
+    canvas,
+    spec,
+    getV1CutEffects(spec, cut, frame),
+    width,
+    height,
+  );
+  drawV1TextOverlays(canvas, spec, frame, textValues);
 
-    const cardPaint = Skia.Paint();
-    cardPaint.setAntiAlias(true);
-    cardPaint.setColor(Skia.Color(watermark.backgroundColor));
-    cardPaint.setAlphaf(watermark.backgroundOpacity);
-    canvas.drawRRect(Skia.RRectXY(cardRect, radius, radius), cardPaint);
-    cardPaint.dispose();
-
-    const titlePaint = Skia.Paint();
-    titlePaint.setAntiAlias(true);
-    titlePaint.setColor(Skia.Color(watermark.textColor));
-    titlePaint.setAlphaf(watermark.titleOpacity);
-    const titleTypeface = fontManager.matchFamilyStyle(
-      "",
-      { weight: watermark.titleFontWeight },
-    );
-    const titleFont = Skia.Font(
-      titleTypeface,
-      width * watermark.titleFontSize / watermark.referenceWidth,
-    );
-    let titleX = cardX + width * watermark.horizontalPadding / watermark.referenceWidth;
-    for (const character of Array.from(EXPORT_CONTRACT.watermark.text)) {
-      canvas.drawText(
-        character,
-        titleX,
-        cardY + height * watermark.titleBaseline / watermark.referenceHeight,
-        titlePaint,
-        titleFont,
-      );
-      titleX += titleFont.measureText(character).width +
-        width * watermark.titleLetterSpacing / watermark.referenceWidth;
-    }
-
-    const subPaint = Skia.Paint();
-    subPaint.setAntiAlias(true);
-    subPaint.setColor(Skia.Color(watermark.textColor));
-    subPaint.setAlphaf(watermark.subtitleOpacity);
-    const subtitleTypeface = fontManager.matchFamilyStyle(
-      "",
-      { weight: watermark.subtitleFontWeight },
-    );
-    const subFont = Skia.Font(
-      subtitleTypeface,
-      width * watermark.subtitleFontSize / watermark.referenceWidth,
-    );
-    canvas.drawText(
-      EXPORT_CONTRACT.website.replace(/^https?:\/\//, ""),
-      cardX + width * watermark.horizontalPadding / watermark.referenceWidth,
-      cardY + height * watermark.subtitleBaseline / watermark.referenceHeight,
-      subPaint,
-      subFont,
-    );
-
-    titleFont.dispose();
-    subFont.dispose();
-    titlePaint.dispose();
-    subPaint.dispose();
-  }
+  if (showWatermark) drawWatermark(canvas, width, height);
 }

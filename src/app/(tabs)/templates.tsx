@@ -148,12 +148,15 @@ export default function TrendsScreen() {
   }, [categoryDataLoaded, filterCategories, selectedCategory]);
 
   const spotlightTemplates = useMemo(() => {
-    if (spotlight?.template_ids?.length) {
-      const idSet = new Set(spotlight.template_ids);
-      const matched = allTemplates.filter((t) => idSet.has(t.id));
-      if (matched.length > 0) return matched;
-    }
-    return [];
+    const ids = Array.isArray(spotlight?.template_ids)
+      ? spotlight.template_ids
+      : [];
+    if (ids.length === 0) return [];
+    const byId = new Map(allTemplates.map((t) => [t.id, t]));
+    return ids
+      .map((id) => byId.get(id))
+      .filter((t): t is TemplateItem => Boolean(t))
+      .slice(0, 5);
   }, [spotlight, allTemplates]);
 
   const isActiveThemeMode = Boolean(

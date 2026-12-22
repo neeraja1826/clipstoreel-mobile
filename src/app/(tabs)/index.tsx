@@ -120,13 +120,20 @@ export default function HomeScreen() {
   const secondaryColor = spotlight?.secondary_color || "#6366f1";
 
   const spotlightTemplates = useMemo(() => {
-    if (spotlight?.template_ids?.length) {
-      const idSet = new Set(spotlight.template_ids);
-      const matched = allTemplates.filter((t) => idSet.has(t.id));
-      if (matched.length > 0) return matched;
+    if (homeConfig) {
+      if (!spotlight || !spotlight.enabled) return [];
+      const ids = Array.isArray(spotlight.template_ids)
+        ? spotlight.template_ids
+        : [];
+      if (ids.length === 0) return [];
+      const byId = new Map(allTemplates.map((t) => [t.id, t]));
+      return ids
+        .map((id) => byId.get(id))
+        .filter((t): t is TemplateItem => Boolean(t))
+        .slice(0, 5);
     }
-    return (trending.length > 0 ? trending : allTemplates).slice(0, 6);
-  }, [spotlight, allTemplates, trending]);
+    return (trending.length > 0 ? trending : allTemplates).slice(0, 5);
+  }, [homeConfig, spotlight, allTemplates, trending]);
 
   const categoryChips = useMemo(() => {
     const base = (homeConfig?.categories ?? [])
@@ -357,11 +364,18 @@ export default function HomeScreen() {
                   cycleSeconds={spotlight?.cycle_seconds || 4}
                   ambientIntensity={spotlight?.ambient_intensity || "medium"}
                   onPressTheme={() => {
-                    const targetCat = spotlight?.redirect_category;
-                    if (targetCat) {
+                    if (
+                      spotlight?.redirect_mode === "category" &&
+                      spotlight?.redirect_category
+                    ) {
                       router.push({
                         pathname: "/(tabs)/templates",
-                        params: { category: targetCat },
+                        params: { category: spotlight.redirect_category },
+                      });
+                    } else if (spotlight?.slug) {
+                      router.push({
+                        pathname: "/(tabs)/templates",
+                        params: { theme: spotlight.slug },
                       });
                     } else {
                       router.push("/(tabs)/templates");

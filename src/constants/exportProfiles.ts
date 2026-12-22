@@ -58,6 +58,31 @@ export const EXPORT_CONTRACT = {
   website: "https://clipstoreel.com",
 } as const;
 
+/**
+ * User-facing export quality levels. Each level maps to one of the encoder
+ * profiles below, so sizes and bitrates stay defined in a single place.
+ */
+export const EXPORT_QUALITY_LEVELS = [
+  {
+    quality: "low",
+    profile: "720p",
+    label: "Low",
+    description: "Fastest export • Smallest file",
+  },
+  {
+    quality: "medium",
+    profile: "1080p",
+    label: "Medium",
+    description: "Recommended for Instagram Reels",
+  },
+  {
+    quality: "high",
+    profile: "2k",
+    label: "High",
+    description: "Sharpest result • Slower, larger file",
+  },
+] as const;
+
 export const ANDROID_EXPORT_CODEC_CONFIG = {
   preference: ["hevc", "avc"],
   container: "mp4",
@@ -72,7 +97,7 @@ export const EXPORT_PROFILES: Record<ExportProfile["id"], ExportProfile> = {
     width: 720,
     height: 1280,
     fps: 30,
-    bitrate: 4_000_000,
+    bitrate: 6_000_000,
     iFrameIntervalSeconds: 1,
   },
   "1080p": {
@@ -82,7 +107,7 @@ export const EXPORT_PROFILES: Record<ExportProfile["id"], ExportProfile> = {
     width: 1080,
     height: 1920,
     fps: 30,
-    bitrate: 8_000_000,
+    bitrate: 12_000_000,
     iFrameIntervalSeconds: 1,
   },
   "2k": {
@@ -92,7 +117,7 @@ export const EXPORT_PROFILES: Record<ExportProfile["id"], ExportProfile> = {
     width: 1440,
     height: 2560,
     fps: 30,
-    bitrate: 10_000_000,
+    bitrate: 16_000_000,
     iFrameIntervalSeconds: 1,
   },
   "4k": {

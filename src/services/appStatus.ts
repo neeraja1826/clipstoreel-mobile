@@ -111,7 +111,6 @@ export function isLikelyNetworkError(err: unknown): boolean {
     return true;
   }
   if (!err) return false;
-  if (err instanceof TypeError) return true;
   const name = err instanceof Error ? err.name : "";
   const msg = err instanceof Error ? err.message : String(err);
   if (name === "AbortError") return true;

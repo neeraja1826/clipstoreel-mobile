@@ -4,23 +4,58 @@ import { getApiBaseUrl } from "../constants/apiConfig";
 const VIDEO_FILE_EXTENSION =
   /\.(?:3g2|3gp|avi|m2ts|m4v|mkv|mov|mp4|mpeg|mpg|mts|ts|webm|wmv|m3u8)$/i;
 
-export function resolveMediaUri(value: string | null | undefined): string | null {
-  if (!value) return null;
+const MEDIA_KIND_SUFFIX = /(?:#|%23)(?:video|image)$/i;
 
-  const mediaPath = value.replace(/(?:#|%23)video$/i, "");
+/**
+ * Resolves a template media reference (absolute URL, local URI or backend
+ * relative path) to something the player / Skia / native module can open.
+ * The `#video` / `#image` kind markers are stripped.
+ */
+export function resolveMediaUri(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+
+  const mediaPath = trimmed.replace(MEDIA_KIND_SUFFIX, "");
+  if (!mediaPath) return null;
 
   if (/^(https?:|file:|content:|data:)/i.test(mediaPath)) {
-    return mediaPath;
+    return /^https?:/i.test(mediaPath)
+      ? mediaPath.replace(/ /g, "%20")
+      : mediaPath;
   }
 
-  const apiBaseUrl = getApiBaseUrl();
+  // Avoid URL#origin: it is not reliably implemented by every React Native
+  // URL polyfill, so derive the origin from the configured base URL directly.
+  const originMatch = /^(https?:\/\/[^/?#]+)/i.exec(getApiBaseUrl());
+  if (!originMatch) {
+    throw new Error("EXPO_PUBLIC_API_BASE_URL must be an absolute http(s) URL.");
+  }
 
-  const backendOrigin = new URL(apiBaseUrl).origin;
+  const cleanPath = mediaPath.replace(/^\/+/, "");
+  const [pathOnly, queryPart] = cleanPath.split("?");
+  const encodedPath = pathOnly
+    .split("/")
+    .map((seg) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(seg));
+      } catch {
+        return encodeURIComponent(seg);
+      }
+    })
+    .join("/");
 
-  return new URL(
-    mediaPath,
-    `${backendOrigin}/`,
-  ).toString();
+  return `${originMatch[1]}/${encodedPath}${queryPart ? `?${queryPart}` : ""}`;
+}
+
+/** Same as resolveMediaUri but never throws; falls back to the input. */
+export function resolveMediaUriSafe(
+  value: string | null | undefined,
+): string | null {
+  try {
+    return resolveMediaUri(value);
+  } catch {
+    return value?.trim() || null;
+  }
 }
 
 export function isVideoMedia(value: string | null | undefined): boolean {
@@ -37,6 +72,7 @@ export function isVideoMedia(value: string | null | undefined): boolean {
 
 export async function normalizeLocalMediaUri(
   uri: string | null,
+  extension = "bin",
 ): Promise<string | null> {
   if (!uri || !uri.startsWith("content:")) return uri;
 
@@ -45,9 +81,10 @@ export async function normalizeLocalMediaUri(
     throw new Error("Cache storage is unavailable for this media file.");
   }
 
+  const safeExtension = extension.replace(/[^a-z0-9]/gi, "") || "bin";
   const destination = `${cacheDirectory}media-${Date.now()}-${Math.random()
     .toString(36)
-    .slice(2)}.jpg`;
+    .slice(2)}.${safeExtension}`;
 
   await FileSystem.copyAsync({
     from: uri,

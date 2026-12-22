@@ -56,6 +56,7 @@ import { useAuth } from "../context/AuthContext";
 import TemplatePreview, {
   type OutroStyle,
 } from "../components/editor/TemplatePreview";
+import ExportProgressModal from "../components/ExportProgressModal";
 import { UserAccountMenu } from "../components/UserAccountMenu";
 import { AuthGateModal } from "../components/AuthGateModal";
 import { WatermarkNoticeModal } from "../components/WatermarkNoticeModal";
@@ -442,6 +443,9 @@ export default function StudioScreen() {
         <View style={styles.headerRight}>
           <UserAccountMenu compact />
           <Pressable
+            accessibilityLabel={
+              isExporting ? "Cancel 1080P export" : "Export Studio reel at 1080P"
+            }
             onPress={
               isExporting
                 ? () => exportJobId && void cancelExport(exportJobId)
@@ -461,7 +465,7 @@ export default function StudioScreen() {
                 <Download size={13} color="#ffffff" />
               )}
               <Text style={styles.exportHeaderBtnText}>
-                {isExporting ? `${exportProgress}%` : "Export"}
+                {isExporting ? `1080P • ${exportProgress}%` : "Export"}
               </Text>
             </LinearGradient>
           </Pressable>
@@ -947,6 +951,17 @@ export default function StudioScreen() {
       </View>
 
       {/* Export Success Modal */}
+      <ExportProgressModal
+        visible={isExporting}
+        progress={exportProgress}
+        resolution="1080P"
+        dimensions="1080 × 1920"
+        onCancel={() => {
+          if (exportJobId) void cancelExport(exportJobId);
+        }}
+        cancelDisabled={!exportJobId}
+      />
+
       <Modal
         visible={exportedFile !== null}
         transparent

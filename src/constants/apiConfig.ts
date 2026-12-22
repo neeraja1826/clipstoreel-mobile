@@ -6,5 +6,5 @@ export function getApiBaseUrl(): string {
     );
   }
 
-  return configured.replace(/\/$/, "");
+  return configured.replace(/\/+$/, "").replace(/\/api$/i, "");
 }

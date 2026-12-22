@@ -7,6 +7,8 @@ import {
   TextDirection,
   TextHeightBehavior,
   TileMode,
+  FilterMode,
+  MipmapMode,
   type SkImage,
   type SkParagraph,
 } from "@shopify/react-native-skia";
@@ -21,6 +23,7 @@ import {
   evaluateClipPath,
 } from "./templateSpecV2";
 import { EXPORT_CONTRACT } from "../constants/exportProfiles";
+import { getSkiaFontProvider, parseCssFontFamilies } from "./skiaFonts";
 
 type SkiaCanvas = ReturnType<
   NonNullable<ReturnType<typeof Skia.Surface.MakeOffscreen>>["getCanvas"]
@@ -49,6 +52,10 @@ export function getLayerClipPath(
   width: number,
   height: number,
 ) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+
   const selected = evaluateClipPath(clip, localFrame);
   if (!selected) return null;
 
@@ -66,6 +73,9 @@ export function getLayerClipPath(
     const rectY = (inset.top / 100) * height;
     const rectWidth = width * (1 - (inset.left + inset.right) / 100);
     const rectHeight = height * (1 - (inset.top + inset.bottom) / 100);
+    if (!Number.isFinite(rectWidth) || !Number.isFinite(rectHeight) || rectWidth <= 0 || rectHeight <= 0) {
+      return null;
+    }
     return Skia.Path.MakeFromSVGString(
       `M ${rectX} ${rectY} H ${rectX + rectWidth} V ${rectY + rectHeight} H ${rectX} Z`,
     );
@@ -73,6 +83,7 @@ export function getLayerClipPath(
 
   const radius = (selected.radius / 100) *
     Math.min(width, height);
+  if (!Number.isFinite(radius) || radius <= 0) return null;
   const cx = (selected.cx / 100) * width;
   const cy = (selected.cy / 100) * height;
   return Skia.Path.MakeFromSVGString(
@@ -170,10 +181,12 @@ function drawImageCover(
   };
   sourceX = (imageWidth - sourceWidth) * getAlignment(horizontal);
   sourceY = (imageHeight - sourceHeight) * getAlignment(vertical);
-  canvas.drawImageRect(
+  canvas.drawImageRectOptions(
     image,
     Skia.XYWHRect(sourceX, sourceY, sourceWidth, sourceHeight),
     Skia.XYWHRect(0, 0, width, height),
+    FilterMode.Linear,
+    MipmapMode.Linear,
     paint,
   );
 }
@@ -189,6 +202,14 @@ function resolveText(
   return text;
 }
 
+function safeSkiaColor(value: string, fallback = "#FFFFFF") {
+  try {
+    return Skia.Color(value);
+  } catch {
+    return Skia.Color(fallback);
+  }
+}
+
 export function createTextParagraph(
   layer: Extract<LayerSpecV2, { type: "text" }>,
   text: string,
@@ -201,8 +222,11 @@ export function createTextParagraph(
   includeShadow = false,
 ): SkParagraph {
   const defaults = TEMPLATE_SPEC_V2_RENDERING.defaults;
-  const fontSize =
-    (layer.fontSize ?? defaults.fontSize) * pixelScale;
+  const safePixelScale = Number.isFinite(pixelScale) && pixelScale > 0 ? pixelScale : 1;
+  const fontSize = Math.max(
+    1,
+    (layer.fontSize ?? defaults.fontSize) * safePixelScale,
+  );
   const lineHeight =
     (layer.lineHeight ?? defaults.textLineHeight);
   const paragraphStyle = {
@@ -218,45 +242,56 @@ export function createTextParagraph(
     heightMultiplier: lineHeight,
     textHeightBehavior: TextHeightBehavior.DisableAll,
   };
-  const builder = Skia.ParagraphBuilder.Make(paragraphStyle);
-  const paragraphPaint = paint ?? Skia.Paint();
-  paragraphPaint.setStyle(paintStyle);
-  paragraphPaint.setColor(Skia.Color(color));
-  paragraphPaint.setAlphaf(opacity);
-  if (paintStyle === PaintStyle.Stroke) {
-    paragraphPaint.setStrokeWidth(
-      (layer.strokeWidth ?? 0) * pixelScale,
-    );
-  }
-  const fontFamilies = layer.fontFamily
-    ? layer.fontFamily
-        .split(",")
-        .map((family) => family.trim())
-        .filter(Boolean)
-    : undefined;
-  builder.pushStyle(
-    {
-      fontFamilies,
-      fontSize,
-      fontStyle: {
-        weight: layer.fontWeight ?? defaults.fontWeight,
-      },
-      letterSpacing: (layer.letterSpacing ?? 0) * pixelScale,
-      heightMultiplier: lineHeight,
-      shadows: includeShadow && layer.shadowColor && layer.shadowBlur
-        ? [{
-            color: Skia.Color(layer.shadowColor),
-            blurRadius: layer.shadowBlur * pixelScale,
-          }]
-        : undefined,
-    },
-    paragraphPaint,
+  const builder = Skia.ParagraphBuilder.Make(
+    paragraphStyle,
+    getSkiaFontProvider(),
   );
-  builder.addText(text);
-  const paragraph = builder.build();
-  paragraph.layout(Math.max(1, width));
-  if (!paint) paragraphPaint.dispose();
-  return paragraph;
+  const paragraphPaint = paint ?? Skia.Paint();
+  try {
+    paragraphPaint.setStyle(paintStyle);
+    paragraphPaint.setColor(safeSkiaColor(color, defaults.textColor));
+    paragraphPaint.setAlphaf(Math.max(0, Math.min(1, opacity)));
+    if (paintStyle === PaintStyle.Stroke) {
+      paragraphPaint.setStrokeWidth(
+        Math.max(0, (layer.strokeWidth ?? 0) * safePixelScale),
+      );
+    }
+    const fontFamilies =
+      parseCssFontFamilies(layer.fontFamily) ?? [
+        "Impact",
+        "Montserrat",
+        "Anton",
+        "sans-serif",
+      ];
+    const shadowBlurRadius = includeShadow && layer.shadowColor && layer.shadowBlur
+      ? (layer.shadowBlur * safePixelScale) / 2
+      : 0;
+    builder.pushStyle(
+      {
+        fontFamilies,
+        fontSize,
+        fontStyle: {
+          weight: layer.fontWeight ?? defaults.fontWeight,
+        },
+        letterSpacing: (layer.letterSpacing ?? 0) * safePixelScale,
+        heightMultiplier: lineHeight,
+        shadows: layer.shadowColor && shadowBlurRadius > 0 && Number.isFinite(shadowBlurRadius)
+          ? [{
+              color: safeSkiaColor(layer.shadowColor, "#000000"),
+              blurRadius: shadowBlurRadius,
+            }]
+          : undefined,
+      },
+      paragraphPaint,
+    );
+    builder.addText(text);
+    const paragraph = builder.build();
+    paragraph.layout(100000);
+    paragraph.layout(Math.ceil(paragraph.getLongestLine()) + 2);
+    return paragraph;
+  } finally {
+    if (!paint) paragraphPaint.dispose();
+  }
 }
 
 function drawLayer(
@@ -299,123 +334,131 @@ function drawLayer(
   let shader: ReturnType<typeof Skia.Shader.MakeLinearGradient> | null = null;
 
   canvas.save();
-  canvas.translate(x + width / 2, y + height / 2);
-  canvas.rotate(rotation, 0, 0);
-  canvas.scale(scale, scale);
-  canvas.translate(-width / 2, -height / 2);
-  if (clip) canvas.clipPath(clip, ClipOp.Intersect, true);
-  const radius = Math.max(0, evaluateNumericTrack(transform.borderRadius, localFrame, defaults.borderRadius) * pixelScale);
-  if (radius > 0) {
-    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(0, 0, width, height), radius, radius), ClipOp.Intersect, true);
-  }
+  try {
+    canvas.translate(x + width / 2, y + height / 2);
+    canvas.rotate(rotation, 0, 0);
+    canvas.scale(scale, scale);
+    canvas.translate(-width / 2, -height / 2);
+    if (clip) canvas.clipPath(clip, ClipOp.Intersect, true);
+    const radius = Math.max(0, evaluateNumericTrack(transform.borderRadius, localFrame, defaults.borderRadius) * pixelScale);
+    // Shapes draw their own corners so a blur can spread past them
+    if (radius > 0 && layer.type !== "shape") {
+      canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(0, 0, width, height), radius, radius), ClipOp.Intersect, true);
+    }
 
-  if (layer.type === "media") {
-    const mediaScale = evaluateNumericTrack(layer.mediaScale, localFrame, defaults.mediaScale);
-    const offsetX = (evaluateNumericTrack(layer.mediaOffsetX, localFrame, defaults.mediaOffsetX) / 100) * width;
-    const offsetY = (evaluateNumericTrack(layer.mediaOffsetY, localFrame, defaults.mediaOffsetY) / 100) * height;
-    const image = videoImages.get(layer.id) ?? images[layer.slotIndex];
-    if (image) {
-      canvas.save();
-      canvas.translate(width / 2 + offsetX, height / 2 + offsetY);
-      canvas.scale(mediaScale, mediaScale);
-      canvas.translate(-width / 2, -height / 2);
-      drawImageCover(canvas, image, width, height, paint, layer.objectPosition);
-      canvas.restore();
-    }
-  } else if (layer.type === "overlay") {
-    const image = overlayImages.get(layer.id);
-    if (image) drawImageCover(canvas, image, width, height, paint);
-  } else if (layer.type === "shape") {
-    const rect = Skia.XYWHRect(0, 0, width, height);
-    if (layer.shadowColor && layer.shadowBlur) {
-      const shadowPaint = Skia.Paint();
-      shadowPaint.setAntiAlias(true);
-      shadowPaint.setAlphaf(opacity);
-      shadowPaint.setColor(Skia.Color(layer.shadowColor));
-      const shadowFilter = Skia.ImageFilter.MakeBlur(
-        layer.shadowBlur * pixelScale,
-        layer.shadowBlur * pixelScale,
-        TileMode.Decal,
-        null,
-      );
-      if (shadowFilter) shadowPaint.setImageFilter(shadowFilter);
-      canvas.drawRect(rect, shadowPaint);
-      shadowPaint.dispose();
-      shadowFilter?.dispose();
-    }
-    if (layer.gradient && layer.gradient.stops.length >= 2) {
-      const radians = ((layer.gradient.angle ?? defaults.gradientAngle) * Math.PI) / 180;
-      const dx = Math.sin(radians) * width / 2;
-      const dy = -Math.cos(radians) * height / 2;
-      shader = Skia.Shader.MakeLinearGradient(
-        { x: width / 2 - dx, y: height / 2 - dy },
-        { x: width / 2 + dx, y: height / 2 + dy },
-        layer.gradient.stops.map((stop) => Skia.Color(stop.color)),
-        layer.gradient.stops.map((stop) => stop.offset),
-        TileMode.Clamp,
-      );
-      paint.setShader(shader);
+    if (layer.type === "media") {
+      const mediaScale = evaluateNumericTrack(layer.mediaScale, localFrame, defaults.mediaScale);
+      const offsetX = (evaluateNumericTrack(layer.mediaOffsetX, localFrame, defaults.mediaOffsetX) / 100) * width;
+      const offsetY = (evaluateNumericTrack(layer.mediaOffsetY, localFrame, defaults.mediaOffsetY) / 100) * height;
+      const image = videoImages.get(layer.id) ?? images[layer.slotIndex];
+      if (image) {
+        canvas.save();
+        canvas.translate(width / 2 + offsetX, height / 2 + offsetY);
+        canvas.scale(mediaScale, mediaScale);
+        canvas.translate(-width / 2, -height / 2);
+        drawImageCover(canvas, image, width, height, paint, layer.objectPosition);
+        canvas.restore();
+      }
+    } else if (layer.type === "overlay") {
+      const image = overlayImages.get(layer.id);
+      if (image) drawImageCover(canvas, image, width, height, paint);
+    } else if (layer.type === "shape") {
+      const rect = Skia.XYWHRect(0, 0, width, height);
+      if (layer.shadowColor && layer.shadowBlur) {
+        const shadowPaint = Skia.Paint();
+        shadowPaint.setAntiAlias(true);
+        shadowPaint.setAlphaf(opacity);
+        shadowPaint.setColor(safeSkiaColor(layer.shadowColor, "#000000"));
+        const shadowFilter = Skia.ImageFilter.MakeBlur(
+          (layer.shadowBlur * pixelScale) / 2,
+          (layer.shadowBlur * pixelScale) / 2,
+          TileMode.Decal,
+          null,
+        );
+        if (shadowFilter) shadowPaint.setImageFilter(shadowFilter);
+        canvas.drawRRect(Skia.RRectXY(rect, Math.min(radius, width / 2), Math.min(radius, height / 2)), shadowPaint);
+        shadowPaint.dispose();
+        shadowFilter?.dispose();
+      }
+      if (layer.gradient && layer.gradient.stops.length >= 2) {
+        const radians = ((layer.gradient.angle ?? defaults.gradientAngle) * Math.PI) / 180;
+        // CSS linear-gradient line length
+        const half = (Math.abs(width * Math.sin(radians)) + Math.abs(height * Math.cos(radians))) / 2;
+        const dx = Math.sin(radians) * half;
+        const dy = -Math.cos(radians) * half;
+        shader = Skia.Shader.MakeLinearGradient(
+          { x: width / 2 - dx, y: height / 2 - dy },
+          { x: width / 2 + dx, y: height / 2 + dy },
+          layer.gradient.stops.map((stop) => safeSkiaColor(stop.color, "#000000")),
+          layer.gradient.stops.map((stop) => stop.offset),
+          TileMode.Clamp,
+        );
+        paint.setShader(shader);
+      } else {
+        paint.setColor(safeSkiaColor(
+          layer.gradient?.stops[0]?.color ?? layer.fill ?? defaults.shapeFill,
+          "#00000000",
+        ));
+      }
+      canvas.drawRRect(Skia.RRectXY(rect, Math.min(radius, width / 2), Math.min(radius, height / 2)), paint);
     } else {
-      paint.setColor(Skia.Color(
-        layer.gradient?.stops[0]?.color ?? layer.fill ?? defaults.shapeFill,
-      ));
-    }
-    canvas.drawRect(rect, paint);
-  } else {
-    const text = resolveText(layer, textValues);
-    if (text) {
-      const createParagraphPaint = () => {
-        const paragraphPaint = Skia.Paint();
-        paragraphPaint.setAntiAlias(true);
-        paragraphPaint.setBlendMode(getBlendMode(layer.blendMode));
-        paragraphPaint.setColorFilter(colorFilter);
-        if (blurFilter) paragraphPaint.setImageFilter(blurFilter);
-        return paragraphPaint;
-      };
-      const drawParagraph = (
-        paragraph: SkParagraph,
-        paragraphPaint: ReturnType<typeof Skia.Paint>,
-      ) => {
-        paragraph.paint(canvas, 0, (height - paragraph.getHeight()) / 2);
-        paragraph.dispose();
-        paragraphPaint.dispose();
-      };
-      if (layer.strokeWidth && layer.strokeWidth > 0) {
-        const strokePaint = createParagraphPaint();
-        const strokeParagraph = createTextParagraph(
+      const text = resolveText(layer, textValues);
+      if (text) {
+        const createParagraphPaint = () => {
+          const paragraphPaint = Skia.Paint();
+          paragraphPaint.setAntiAlias(true);
+          paragraphPaint.setBlendMode(getBlendMode(layer.blendMode));
+          paragraphPaint.setColorFilter(colorFilter);
+          if (blurFilter) paragraphPaint.setImageFilter(blurFilter);
+          return paragraphPaint;
+        };
+        const drawParagraph = (
+          paragraph: SkParagraph,
+          paragraphPaint: ReturnType<typeof Skia.Paint>,
+        ) => {
+          const anchor = layer.align === "left" ? 0 : layer.align === "right" ? 1 : 0.5;
+          paragraph.paint(canvas, (width - paragraph.getMaxWidth()) * anchor, (height - paragraph.getHeight()) / 2);
+          paragraph.dispose();
+          paragraphPaint.dispose();
+        };
+        const fillPaint = createParagraphPaint();
+        const fillParagraph = createTextParagraph(
           layer,
           text,
           width,
           pixelScale,
-          PaintStyle.Stroke,
-          layer.strokeColor ?? defaults.textColor,
+          PaintStyle.Fill,
+          layer.color ?? defaults.textColor,
           opacity,
-          strokePaint,
+          fillPaint,
+          true,
         );
-        drawParagraph(strokeParagraph, strokePaint);
+        drawParagraph(fillParagraph, fillPaint);
+        if (layer.strokeWidth && layer.strokeWidth > 0) {
+          const strokePaint = createParagraphPaint();
+          const strokeParagraph = createTextParagraph(
+            layer,
+            text,
+            width,
+            pixelScale,
+            PaintStyle.Stroke,
+            layer.strokeColor ?? defaults.textColor,
+            opacity,
+            strokePaint,
+          );
+          drawParagraph(strokeParagraph, strokePaint);
+        }
       }
-      const fillPaint = createParagraphPaint();
-      const fillParagraph = createTextParagraph(
-        layer,
-        text,
-        width,
-        pixelScale,
-        PaintStyle.Fill,
-        layer.color ?? defaults.textColor,
-        opacity,
-        fillPaint,
-        true,
-      );
-      drawParagraph(fillParagraph, fillPaint);
     }
-  }
 
-  canvas.restore();
-  paint.dispose();
-  blurFilter?.dispose();
-  colorFilter.dispose();
-  shader?.dispose();
-  clip?.dispose();
+  } finally {
+    canvas.restore();
+    paint.dispose();
+    blurFilter?.dispose();
+    colorFilter.dispose();
+    shader?.dispose();
+    clip?.dispose();
+  }
 }
 
 export function drawLayerTemplateFrame(
@@ -430,7 +473,10 @@ export function drawLayerTemplateFrame(
     showWatermark = false,
   }: DrawLayerFrameOptions,
 ) {
-  canvas.clear(Skia.Color(spec.backgroundColor ?? TEMPLATE_SPEC_V2_RENDERING.defaults.backgroundColor));
+  canvas.clear(safeSkiaColor(
+    spec.backgroundColor ?? TEMPLATE_SPEC_V2_RENDERING.defaults.backgroundColor,
+    TEMPLATE_SPEC_V2_RENDERING.defaults.backgroundColor,
+  ));
   const layers = [...spec.layers].sort(
     (left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0),
   );

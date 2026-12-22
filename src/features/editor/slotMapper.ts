@@ -1,5 +1,5 @@
 import type { SelectedMedia, VideoTrimRange } from "../../types/media";
-import { isVideoMedia } from "../../services/media";
+import { isVideoMedia, resolveMediaUriSafe } from "../../services/media";
 
 export interface TemplateCut {
   slotIndex: number;
@@ -19,6 +19,11 @@ function getResolvedSlotCount(
     defaultMedia.length,
     ...slots.map((slot) => slot.slotIndex + 1),
   );
+}
+
+/** Template default media may be a backend-relative path or carry a kind marker. */
+function resolveDefaultMedia(value: string | undefined): string | null {
+  return resolveMediaUriSafe(value);
 }
 
 export function buildEditorSlots(
@@ -44,9 +49,9 @@ export function resolveEditorMediaUris(
   if (!repeatUserMedia || uploaded.length === 0) {
     return Array.from(
       { length: getResolvedSlotCount(slots, defaultMedia) },
-      (_, index) => slots.find((slot) => slot.slotIndex === index)?.media?.uri
-        ?? defaultMedia[index]
-        ?? null,
+      (_, index) =>
+        slots.find((slot) => slot.slotIndex === index)?.media?.uri ||
+        resolveDefaultMedia(defaultMedia[index]),
     );
   }
 

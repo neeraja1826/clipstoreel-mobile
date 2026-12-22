@@ -231,7 +231,7 @@ export default function ProfileScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.menuTitle}>Enter Referral Code</Text>
                     <Text style={styles.menuSub}>
-                      Claim +3 bonus credits from a friend
+                      Your friend gets +1 free clean export
                     </Text>
                   </View>
                   <ArrowRight size={15} color="#a1a1aa" />

@@ -21,7 +21,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
 
@@ -35,6 +37,7 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
     private val glView = GLSurfaceView(context)
     private val frameAvailable = AtomicBoolean(false)
     private val renderFailureReported = AtomicBoolean(false)
+    private val surfaceLock = Any()
     private val renderer = VideoRenderer()
     @Volatile private var rendererReady = false
     private var player: ExoPlayer? = null
@@ -80,7 +83,7 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
     init {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         glView.setEGLContextClientVersion(2)
-        glView.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        glView.setEGLConfigChooser(TranslucentEglConfigChooser())
         glView.holder.setFormat(PixelFormat.TRANSLUCENT)
         glView.setRenderer(this)
         glView.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -91,18 +94,23 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
     }
 
     fun setSource(uri: String?) {
-        if (sourceUri == uri) return
-        sourceUri = uri
+        val normalizedUri = uri?.takeIf { it.isNotBlank() }
+        if (sourceUri == normalizedUri) return
+        sourceUri = normalizedUri
         seekToken = null
         player?.let { activePlayer ->
-            if (uri == null) {
-                activePlayer.stop()
-                activePlayer.clearMediaItems()
-            } else {
-                activePlayer.setMediaItem(MediaItem.fromUri(uri))
-                activePlayer.prepare()
-                seekIfRequested(activePlayer)
-                activePlayer.playWhenReady = isPlaying
+            try {
+                if (normalizedUri == null) {
+                    activePlayer.stop()
+                    activePlayer.clearMediaItems()
+                } else {
+                    activePlayer.setMediaItem(MediaItem.fromUri(normalizedUri))
+                    activePlayer.prepare()
+                    seekIfRequested(activePlayer)
+                    activePlayer.playWhenReady = isPlaying
+                }
+            } catch (error: Throwable) {
+                reportRenderFailure(error, "Unable to load video source.")
             }
         }
     }
@@ -238,17 +246,29 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
     }
 
     override fun onDetachedFromWindow() {
+        rendererReady = false
         mainHandler.removeCallbacks(trimLoopRunnable)
         clearPlayer()
         glView.onPause()
-        val surface = inputSurface
-        val surfaceTexture = inputSurfaceTexture
-        inputSurface = null
-        inputSurfaceTexture = null
-        frameAvailable.set(false)
-        surfaceTexture?.setOnFrameAvailableListener(null)
-        surface?.release()
-        surfaceTexture?.release()
+        synchronized(surfaceLock) {
+            val surface = inputSurface
+            val surfaceTexture = inputSurfaceTexture
+            inputSurface = null
+            inputSurfaceTexture = null
+            frameAvailable.set(false)
+            try {
+                surfaceTexture?.setOnFrameAvailableListener(null)
+            } catch (_: Throwable) {
+            }
+            try {
+                surface?.release()
+            } catch (_: Throwable) {
+            }
+            try {
+                surfaceTexture?.release()
+            } catch (_: Throwable) {
+            }
+        }
         super.onDetachedFromWindow()
     }
 
@@ -259,7 +279,11 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
             renderer.onSurfaceCreated()
             val texture = renderer.createInputTexture()
             val surfaceTexture = SurfaceTexture(texture)
-            inputSurfaceTexture = surfaceTexture
+            val surface = Surface(surfaceTexture)
+            synchronized(surfaceLock) {
+                inputSurfaceTexture = surfaceTexture
+                inputSurface = surface
+            }
             surfaceTexture.setOnFrameAvailableListener {
                 if (inputSurfaceTexture !== surfaceTexture) {
                     return@setOnFrameAvailableListener
@@ -267,8 +291,6 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                 frameAvailable.set(true)
                 glView.requestRender()
             }
-            val surface = Surface(surfaceTexture)
-            inputSurface = surface
             rendererReady = true
             mainHandler.post {
                 if (
@@ -277,95 +299,123 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
                     inputSurfaceTexture === surfaceTexture
                 ) {
                     player?.setVideoSurface(surface)
-                } else if (inputSurface === surface) {
-                    inputSurface = null
-                    inputSurfaceTexture = null
-                    surface.release()
-                    surfaceTexture.release()
+                } else {
+                    synchronized(surfaceLock) {
+                        if (inputSurface === surface) {
+                            inputSurface = null
+                            inputSurfaceTexture = null
+                        }
+                    }
+                    try {
+                        surface.release()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        surfaceTexture.release()
+                    } catch (_: Throwable) {
+                    }
                 }
             }
-        } catch (error: Exception) {
-            mainHandler.post {
-                if (renderFailureReported.compareAndSet(false, true)) {
-                    onVideoError(
-                        mapOf(
-                            "message" to (
-                                error.message
-                                    ?: "The device could not initialize the video renderer."
-                                ),
-                        ),
-                    )
-                }
-            }
+        } catch (error: Throwable) {
+            reportRenderFailure(
+                error,
+                "The device could not initialize the video renderer.",
+            )
         }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        if (rendererReady) renderer.onSurfaceChanged(width, height)
+        if (!rendererReady) return
+        try {
+            renderer.onSurfaceChanged(width, height)
+        } catch (error: Throwable) {
+            reportRenderFailure(error, "Unable to resize video renderer.")
+        }
     }
 
     override fun onDrawFrame(gl: GL10?) {
         if (!rendererReady) return
-        if (frameAvailable.compareAndSet(true, false)) {
-            val surfaceTexture = inputSurfaceTexture
-            surfaceTexture?.let(renderer::updateTexture)
+        try {
+            synchronized(surfaceLock) {
+                val surfaceTexture = inputSurfaceTexture ?: return
+                if (frameAvailable.compareAndSet(true, false)) {
+                    renderer.updateTexture(surfaceTexture)
+                }
+                renderer.drawFrame(videoWidth, videoHeight)
+            }
+        } catch (error: Throwable) {
+            rendererReady = false
+            reportRenderFailure(error, "Video frame rendering failed.")
         }
-        renderer.drawFrame(videoWidth, videoHeight)
+    }
+
+    private fun reportRenderFailure(error: Throwable, fallbackMessage: String) {
+        mainHandler.post {
+            if (renderFailureReported.compareAndSet(false, true)) {
+                onVideoError(
+                    mapOf("message" to (error.message ?: fallbackMessage)),
+                )
+            }
+        }
     }
 
     private fun ensurePlayer() {
         if (player != null) return
-        val activePlayer = ExoPlayer.Builder(context.applicationContext).build()
-        activePlayer.repeatMode =
-            if (trimEndTimeMs == null) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        activePlayer.volume = if (isMuted) 0f else 1f
-        activePlayer.addListener(
-            object : Player.Listener {
-                override fun onRenderedFirstFrame() {
-                    onVideoReady(Unit)
-                }
+        try {
+            val activePlayer = ExoPlayer.Builder(context.applicationContext).build()
+            activePlayer.repeatMode =
+                if (trimEndTimeMs == null) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            activePlayer.volume = if (isMuted) 0f else 1f
+            activePlayer.addListener(
+                object : Player.Listener {
+                    override fun onRenderedFirstFrame() {
+                        onVideoReady(Unit)
+                    }
 
-                override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    videoWidth = videoSize.width
-                    videoHeight = videoSize.height
-                    videoRotationDegrees = videoSize.unappliedRotationDegrees
-                    glView.requestRender()
-                }
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        videoWidth = videoSize.width
+                        videoHeight = videoSize.height
+                        videoRotationDegrees = videoSize.unappliedRotationDegrees
+                        glView.requestRender()
+                    }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (
-                        playbackState == Player.STATE_ENDED &&
-                        isPlaying &&
-                        trimEndTimeMs != null
-                    ) {
-                        activePlayer.seekTo(trimStartTimeMs)
-                        activePlayer.playWhenReady = true
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (
+                            playbackState == Player.STATE_ENDED &&
+                            isPlaying &&
+                            trimEndTimeMs != null
+                        ) {
+                            activePlayer.seekTo(trimStartTimeMs)
+                            activePlayer.playWhenReady = true
+                            mainHandler.removeCallbacks(trimLoopRunnable)
+                            mainHandler.post(trimLoopRunnable)
+                        }
+                    }
+
+                    override fun onIsPlayingChanged(isPlayerPlaying: Boolean) {
                         mainHandler.removeCallbacks(trimLoopRunnable)
-                        mainHandler.post(trimLoopRunnable)
+                        if (isPlayerPlaying && isPlaying && trimEndTimeMs != null) {
+                            mainHandler.post(trimLoopRunnable)
+                        }
                     }
-                }
 
-                override fun onIsPlayingChanged(isPlayerPlaying: Boolean) {
-                    mainHandler.removeCallbacks(trimLoopRunnable)
-                    if (isPlayerPlaying && isPlaying && trimEndTimeMs != null) {
-                        mainHandler.post(trimLoopRunnable)
+                    override fun onPlayerError(error: PlaybackException) {
+                        onVideoError(mapOf("message" to (error.message ?: "Video playback failed.")))
                     }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    onVideoError(mapOf("message" to (error.message ?: "Video playback failed.")))
-                }
-            },
-        )
-        player = activePlayer
-        inputSurface?.let(activePlayer::setVideoSurface)
-        sourceUri?.let { uri ->
-            activePlayer.setMediaItem(MediaItem.fromUri(uri))
-            activePlayer.prepare()
-            seekIfRequested(activePlayer)
+                },
+            )
+            player = activePlayer
+            inputSurface?.let(activePlayer::setVideoSurface)
+            sourceUri?.let { uri ->
+                activePlayer.setMediaItem(MediaItem.fromUri(uri))
+                activePlayer.prepare()
+                seekIfRequested(activePlayer)
+            }
+            activePlayer.playWhenReady = isPlaying
+            updateTrimLoop()
+        } catch (error: Throwable) {
+            reportRenderFailure(error, "Unable to initialize video player.")
         }
-        activePlayer.playWhenReady = isPlaying
-        updateTrimLoop()
     }
 
     private fun clearPlayer() {
@@ -390,29 +440,83 @@ class FilteredVideoView(context: Context, appContext: AppContext) :
     }
 
     private fun parseCssColor(value: String): FloatArray {
-        if (value.startsWith("rgba(", ignoreCase = true)) {
-            val parts = value
+        val trimmed = value.trim()
+        if (trimmed.equals("transparent", ignoreCase = true)) {
+            return floatArrayOf(0f, 0f, 0f, 0f)
+        }
+        if (trimmed.startsWith("rgba(", ignoreCase = true) ||
+            trimmed.startsWith("rgb(", ignoreCase = true)
+        ) {
+            val parts = trimmed
                 .substringAfter('(')
                 .substringBefore(')')
                 .split(',')
                 .mapNotNull { it.trim().toFloatOrNull() }
-            if (parts.size == 4) {
+            if (parts.size >= 3) {
                 return floatArrayOf(
                     (parts[0] / 255f).coerceIn(0f, 1f),
                     (parts[1] / 255f).coerceIn(0f, 1f),
                     (parts[2] / 255f).coerceIn(0f, 1f),
-                    parts[3].coerceIn(0f, 1f),
+                    (parts.getOrNull(3) ?: 1f).coerceIn(0f, 1f),
                 )
             }
         }
 
-        val parsed = android.graphics.Color.parseColor(value)
-        return floatArrayOf(
-            android.graphics.Color.red(parsed) / 255f,
-            android.graphics.Color.green(parsed) / 255f,
-            android.graphics.Color.blue(parsed) / 255f,
-            android.graphics.Color.alpha(parsed) / 255f,
-        )
+        val normalizedHex = if (trimmed.startsWith("#") && trimmed.length == 4) {
+            "#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}"
+        } else {
+            trimmed
+        }
+        return try {
+            val parsed = android.graphics.Color.parseColor(normalizedHex)
+            floatArrayOf(
+                android.graphics.Color.red(parsed) / 255f,
+                android.graphics.Color.green(parsed) / 255f,
+                android.graphics.Color.blue(parsed) / 255f,
+                android.graphics.Color.alpha(parsed) / 255f,
+            )
+        } catch (_: Throwable) {
+            floatArrayOf(1f, 1f, 1f, 1f)
+        }
+    }
+
+    private class TranslucentEglConfigChooser : GLSurfaceView.EGLConfigChooser {
+        override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+            val candidates = listOf(
+                intArrayOf(
+                    EGL10.EGL_RENDERABLE_TYPE, 4,
+                    EGL10.EGL_RED_SIZE, 8,
+                    EGL10.EGL_GREEN_SIZE, 8,
+                    EGL10.EGL_BLUE_SIZE, 8,
+                    EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_DEPTH_SIZE, 16,
+                    EGL10.EGL_NONE,
+                ),
+                intArrayOf(
+                    EGL10.EGL_RENDERABLE_TYPE, 4,
+                    EGL10.EGL_RED_SIZE, 8,
+                    EGL10.EGL_GREEN_SIZE, 8,
+                    EGL10.EGL_BLUE_SIZE, 8,
+                    EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_NONE,
+                ),
+                intArrayOf(
+                    EGL10.EGL_RENDERABLE_TYPE, 4,
+                    EGL10.EGL_NONE,
+                ),
+            )
+            val numConfig = IntArray(1)
+            for (attribs in candidates) {
+                if (!egl.eglChooseConfig(display, attribs, null, 0, numConfig)) continue
+                val count = numConfig[0]
+                if (count <= 0) continue
+                val configs = arrayOfNulls<EGLConfig>(count)
+                if (egl.eglChooseConfig(display, attribs, configs, count, numConfig)) {
+                    configs.firstOrNull()?.let { return it }
+                }
+            }
+            throw IllegalArgumentException("No EGL config chosen for FilteredVideoView")
+        }
     }
 
     private inner class VideoRenderer {

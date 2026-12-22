@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform, StyleSheet, View, Text } from "react-native";
 import { Canvas } from "@shopify/react-native-skia";
 import {
@@ -24,15 +30,25 @@ import {
 } from "../../engine/frameMath";
 import { getFilterMatrixForFrame } from "../../engine/filterMatrices";
 import { getLayoutCells } from "../../engine/layout";
-import { TEXT_ANIMATION } from "../../constants/textAnimation";
+import {
+  TEXT_ANIMATION,
+  TEXT_OVERLAY_REFERENCE_WIDTH,
+} from "../../constants/textAnimation";
+import { getSpringProgress } from "../../engine/v1TextOverlay";
 import { FRAMED_CARD_STYLE } from "../../constants/framedCard";
 import type { VideoTrimRange } from "../../types/media";
 import { getVideoSourceTimeSeconds } from "../../features/editor/mediaTiming";
+import {
+  isSameLayoutSize,
+  runSafely,
+} from "../../features/editor/previewGuards";
 import { EXPORT_CONTRACT } from "../../constants/exportProfiles";
 import FrameRenderer from "./FrameRenderer";
 import OutroPreview, { type OutroStyle } from "./OutroPreview";
 import VideoMediaLayer from "./VideoMediaLayer";
 import { FilteredVideoView } from "../../../modules/video-export/src";
+import { resolveMediaUri } from "../../services/media";
+import PreviewV1 from "./PreviewV1";
 import LayerFrameRendererV2 from "./LayerFrameRendererV2";
 
 type MediaKind = "image" | "video";
@@ -45,6 +61,9 @@ function getHexWithAlpha(hex: string, opacity: number): string {
 }
 
 export type { OutroStyle };
+
+/** Length of the brand outro appended after the main timeline, in frames. */
+export const OUTRO_DURATION_FRAMES = 150;
 
 type OutroPreviewData = {
   transitionType: "cut" | "fade" | "slice" | "circle" | "slide";
@@ -69,6 +88,8 @@ type Props = {
   mediaUris: (string | null)[];
   mediaTypes: MediaKind[];
   mediaTrimRanges?: (VideoTrimRange | null)[];
+  featureVideoUri?: string | null;
+  customAudioUri?: string | null;
   playing: boolean;
   seekFrame: number;
   seekRequestId: number;
@@ -87,7 +108,19 @@ type TextOverlayProps = {
   spec: TemplateSpecV1;
   frame: number;
   textValues: Record<string, string>;
+  frameWidth: number;
+  frameHeight: number;
 };
+
+/** Seeks an expo-audio player without surfacing released-object rejections. */
+function seekAudioSafely(
+  player: { seekTo: (seconds: number) => Promise<void> },
+  seconds: number,
+) {
+  runSafely(() => {
+    void Promise.resolve(player.seekTo(Math.max(0, seconds))).catch(() => {});
+  });
+}
 
 type VideoTransformState = {
   cut: { layout?: string };
@@ -159,36 +192,34 @@ function getFramedCardConfig(
   };
 }
 
-function getSpringProgress(
-  frame: number,
-  fps: number,
-  config: { damping: number; stiffness: number; mass: number },
-): number {
-  const { damping, stiffness, mass } = config;
-  const naturalFrequency = Math.sqrt(stiffness / mass);
-  const dampingRatio =
-    damping / (2 * Math.sqrt(stiffness * mass));
-  const dampedFrequency =
-    naturalFrequency * Math.sqrt(1 - dampingRatio * dampingRatio);
-  const time = Math.max(0, frame) / fps;
-  const decay = Math.exp(-dampingRatio * naturalFrequency * time);
-  const oscillation =
-    Math.cos(dampedFrequency * time) +
-    (dampingRatio / Math.sqrt(1 - dampingRatio * dampingRatio)) *
-      Math.sin(dampedFrequency * time);
-
-  return 1 - decay * oscillation;
-}
-
 function TextOverlayLayer({
   spec,
   frame,
   textValues,
+  frameWidth,
+  frameHeight,
 }: TextOverlayProps) {
   const overlays = spec.textOverlays ?? [];
+  if (frameWidth <= 0 || frameHeight <= 0 || spec.width <= 0) return null;
+
+  // Overlay metrics are authored for a reference-width frame; scale that box to
+  // the real preview size so the result matches the exported video.
+  const referenceWidth = TEXT_OVERLAY_REFERENCE_WIDTH;
+  const referenceHeight = (referenceWidth * spec.height) / spec.width;
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          width: referenceWidth,
+          height: referenceHeight,
+          left: (frameWidth - referenceWidth) / 2,
+          top: (frameHeight - referenceHeight) / 2,
+          transform: [{ scale: frameWidth / referenceWidth }],
+        }}
+      >
       {overlays.map((overlay) => {
         if (
           frame < overlay.startFrame ||
@@ -419,6 +450,7 @@ function TextOverlayLayer({
           </View>
         );
       })}
+      </View>
     </View>
   );
 }
@@ -428,6 +460,8 @@ export default function TemplatePreview({
   mediaUris,
   mediaTypes,
   mediaTrimRanges = [],
+  featureVideoUri = null,
+  customAudioUri = null,
   playing,
   seekFrame,
   seekRequestId,
@@ -447,12 +481,35 @@ export default function TemplatePreview({
   const [outroFrame, setOutroFrame] = useState(0);
   const [manualOutroFinished, setManualOutroFinished] = useState(false);
 
-  const OUTRO_DURATION_FRAMES = 150;
-
   const frameRef = useRef(0);
   const restartPendingRef = useRef(false);
-  const audioPlayer = useAudioPlayer(spec.audioSrc);
+  const fallbackClockActiveRef = useRef(false);
+  const audioSource = useMemo(
+    () =>
+      resolveMediaUri(
+        typeof customAudioUri === "string" && customAudioUri.trim()
+          ? customAudioUri.trim()
+          : typeof spec.audioSrc === "string"
+            ? spec.audioSrc.trim()
+            : null,
+      ),
+    [customAudioUri, spec.audioSrc],
+  );
+  const safeFps = Number.isFinite(spec.fps) && spec.fps > 0 ? spec.fps : 30;
+  // The timeline is driven by the audio clock, so status updates must arrive at
+  // roughly frame rate (expo-audio defaults to 500 ms, which makes the preview
+  // advance in half-second jumps).
+  const audioPlayer = useAudioPlayer(audioSource, {
+    updateInterval: Math.max(16, Math.min(50, Math.round(1000 / safeFps))),
+  });
   const audioStatus = useAudioPlayerStatus(audioPlayer);
+  const outroFrameRef = useRef(0);
+  const reportedFrameRef = useRef(0);
+  const updateOutroFrame = useCallback((next: number) => {
+    outroFrameRef.current = next;
+    setOutroFrame(next);
+  }, []);
+  const hasFrameSize = frameSize.width > 0 && frameSize.height > 0;
   const nativeVideoRendererEnabled =
     Platform.OS === "android" && FilteredVideoView !== null;
 
@@ -468,9 +525,21 @@ export default function TemplatePreview({
         : null,
     [v1Spec, state],
   );
-const timelineDurationFrames =
-  spec.baseDurationFrames +
-  (outroStyle !== "none" ? OUTRO_DURATION_FRAMES : 0);
+  const effectiveMainDuration = Math.max(
+    1,
+    outroStyle !== "none" &&
+      spec.schemaVersion === 1 &&
+      spec.outroOverlapContentEndFrame
+      ? spec.outroOverlapContentEndFrame
+      : spec.baseDurationFrames,
+  );
+  const outroOverlapFrames =
+    outroStyle !== "none" && outroData.transitionType !== "cut" ? 25 : 0;
+  const outroStartFrame = Math.max(0, effectiveMainDuration - outroOverlapFrames);
+  const timelineDurationFrames =
+    effectiveMainDuration -
+    outroOverlapFrames +
+    (outroStyle !== "none" ? OUTRO_DURATION_FRAMES : 0);
   const activeCells = useMemo(() => {
     if (!v1Spec) return [];
     if (!state) return [];
@@ -593,39 +662,27 @@ const timelineDurationFrames =
   );
 
   useEffect(() => {
-    console.log("AUDIO SOURCE:", spec.audioSrc);
-    console.log("AUDIO STATUS:", {
-      loaded: audioStatus.isLoaded,
-      playing: audioStatus.playing,
-      currentTime: audioStatus.currentTime,
-      duration: audioStatus.duration,
-      error: audioStatus.error,
-      muted: audioStatus.mute,
+    runSafely(() => {
+      const overlapGain =
+        outroStyle !== "none" && outroOverlapFrames > 0 && frame >= outroStartFrame
+          ? Math.max(0, 1 - (frame - outroStartFrame) / outroOverlapFrames)
+          : 1;
+      audioPlayer.volume = audioVolume * overlapGain;
+      audioPlayer.muted = muteMusic;
     });
-  }, [
-    spec.audioSrc,
-    audioStatus.isLoaded,
-    audioStatus.playing,
-    audioStatus.currentTime,
-    audioStatus.duration,
-    audioStatus.error,
-    audioStatus.mute,
-  ]);
+  }, [audioPlayer, audioVolume, muteMusic, frame, outroOverlapFrames, outroStartFrame, outroStyle]);
 
   useEffect(() => {
-    audioPlayer.volume = audioVolume;
-    audioPlayer.muted = muteMusic;
-  }, [audioPlayer, audioVolume, muteMusic]);
+    runSafely(() => {
+      if (!playing || !audioStatus.isLoaded || isOutroPlaying) {
+        audioPlayer.pause();
+        return;
+      }
 
-  useEffect(() => {
-    if (!playing || !audioStatus.isLoaded || isOutroPlaying) {
-      audioPlayer.pause();
-      return;
-    }
-
-    audioPlayer.volume = audioVolume;
-    audioPlayer.muted = muteMusic;
-    audioPlayer.play();
+      audioPlayer.volume = audioVolume;
+      audioPlayer.muted = muteMusic;
+      audioPlayer.play();
+    });
   }, [
     playing,
     isOutroPlaying,
@@ -636,7 +693,7 @@ const timelineDurationFrames =
   ]);
 
  useEffect(() => {
-  const mainDuration = Math.max(1, spec.baseDurationFrames);
+  const mainDuration = effectiveMainDuration;
   const hasOutro = outroStyle !== "none";
   const totalDuration =
     mainDuration + (hasOutro ? OUTRO_DURATION_FRAMES : 0);
@@ -648,49 +705,56 @@ const timelineDurationFrames =
 
   restartPendingRef.current = false;
 
-  if (hasOutro && safeFrame >= mainDuration) {
+  if (hasOutro && safeFrame >= outroStartFrame) {
     const targetOutroFrame = Math.min(
       OUTRO_DURATION_FRAMES - 1,
-      safeFrame - mainDuration,
+      safeFrame - outroStartFrame,
     );
+    const targetMainFrame = Math.min(mainDuration - 1, safeFrame);
 
-    setFrame(mainDuration - 1);
-    frameRef.current = mainDuration - 1;
+    setFrame(targetMainFrame);
+    frameRef.current = targetMainFrame;
 
-    setOutroFrame(targetOutroFrame);
-    setIsOutroPlaying(true);
-
-    audioPlayer.pause();
-
-    onFrameChange?.(mainDuration + targetOutroFrame);
+    updateOutroFrame(targetOutroFrame);
+    if (safeFrame >= mainDuration) {
+      setIsOutroPlaying(true);
+      runSafely(() => audioPlayer.pause());
+      onFrameChange?.(outroStartFrame + targetOutroFrame);
+      return;
+    }
+    setIsOutroPlaying(false);
+    onFrameChange?.(targetMainFrame);
+    seekAudioSafely(audioPlayer, targetMainFrame / safeFps);
     return;
   }
 
   setIsOutroPlaying(false);
-  setOutroFrame(0);
+  updateOutroFrame(0);
 
   frameRef.current = safeFrame;
   setFrame(safeFrame);
   onFrameChange?.(safeFrame);
 
-  if (audioStatus.isLoaded) {
-    audioPlayer.seekTo(safeFrame / spec.fps);
-  }
-}, [
-  seekFrame,
-  seekRequestId,
-  spec.baseDurationFrames,
-  spec.fps,
-  audioStatus.isLoaded,
-  audioPlayer,
-  onFrameChange,
-  outroStyle,
-]);
+  // Keep the audio clock aligned with the scrubbed position; otherwise the
+  // next play would snap the timeline back to wherever the audio was paused.
+  seekAudioSafely(audioPlayer, safeFrame / safeFps);
+
+  // Only re-seek when the user (or the parent) asks for a new position.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [seekFrame, seekRequestId]);
 
   useEffect(() => {
     if (!playing || !audioStatus.isLoaded) return;
 
-    const totalFrames = Math.max(1, spec.baseDurationFrames);
+    const totalFrames = effectiveMainDuration;
+    if (fallbackClockActiveRef.current) {
+      const fallbackTime = frameRef.current / safeFps;
+      if (Math.abs(audioStatus.currentTime - fallbackTime) > 0.1) {
+        seekAudioSafely(audioPlayer, fallbackTime);
+        return;
+      }
+      fallbackClockActiveRef.current = false;
+    }
 
     // Allow the next restart after playback returns to the beginning.
     if (audioStatus.currentTime < 0.25) {
@@ -698,7 +762,7 @@ const timelineDurationFrames =
     }
 
     const currentFrame = Math.floor(
-      audioStatus.currentTime * spec.fps
+      audioStatus.currentTime * safeFps
     );
 
     // Restart when the timeline reaches its final frame.
@@ -707,16 +771,16 @@ const timelineDurationFrames =
         restartPendingRef.current = true;
 
         if (outroStyle !== "none") {
-          audioPlayer.pause();
-          setOutroFrame(0);
+          runSafely(() => audioPlayer.pause());
+          updateOutroFrame(outroOverlapFrames);
           setIsOutroPlaying(true);
         } else {
           frameRef.current = 0;
           setFrame(0);
           onFrameChange?.(0);
 
-          audioPlayer.seekTo(0);
-          audioPlayer.play();
+          seekAudioSafely(audioPlayer, 0);
+          runSafely(() => audioPlayer.play());
         }
       }
 
@@ -728,25 +792,67 @@ const timelineDurationFrames =
     if (safeFrame !== frameRef.current) {
       frameRef.current = safeFrame;
       setFrame(safeFrame);
-      onFrameChange?.(safeFrame);
+      if (Math.abs(safeFrame - reportedFrameRef.current) >= 6) {
+        reportedFrameRef.current = safeFrame;
+        onFrameChange?.(safeFrame);
+      }
     }
   }, [
     playing,
     audioStatus.isLoaded,
     audioStatus.currentTime,
-    spec.fps,
-    spec.baseDurationFrames,
+    safeFps,
+    effectiveMainDuration,
     audioPlayer,
     onFrameChange,
     outroStyle,
   ]);
 
   useEffect(() => {
+    if (!playing || audioStatus.isLoaded || isOutroPlaying) return;
+
+    fallbackClockActiveRef.current = true;
+    const totalFrames = effectiveMainDuration;
+    const interval = setInterval(() => {
+      const nextFrame = frameRef.current + 1;
+      if (nextFrame >= totalFrames) {
+        if (restartPendingRef.current) return;
+        restartPendingRef.current = true;
+        if (outroStyle !== "none") {
+          updateOutroFrame(outroOverlapFrames);
+          setIsOutroPlaying(true);
+        } else {
+          frameRef.current = 0;
+          setFrame(0);
+          onFrameChange?.(0);
+          restartPendingRef.current = false;
+        }
+        return;
+      }
+
+      restartPendingRef.current = false;
+      frameRef.current = nextFrame;
+      setFrame(nextFrame);
+      onFrameChange?.(nextFrame);
+    }, 1000 / safeFps);
+
+    return () => clearInterval(interval);
+  }, [
+    playing,
+    audioStatus.isLoaded,
+    isOutroPlaying,
+    spec.baseDurationFrames,
+    safeFps,
+    outroStyle,
+    onFrameChange,
+  ]);
+
+  useEffect(() => {
     if (!showOutroPreview) {
       setManualOutroFinished(false);
-      setOutroFrame(0);
+      updateOutroFrame(0);
     }
-  }, [showOutroPreview]);
+  }, [showOutroPreview, updateOutroFrame]);
 
   useEffect(() => {
     const shouldAnimate =
@@ -756,39 +862,40 @@ const timelineDurationFrames =
       return;
     }
 
+    // The outro position lives in a ref so side effects (parent updates, audio
+    // control) never run inside a React state updater function.
     const interval = setInterval(() => {
-      setOutroFrame((current) => {
-        const next = current + 1;
+      const next = outroFrameRef.current + 1;
 
-        if (next >= OUTRO_DURATION_FRAMES) {
-          clearInterval(interval);
+      if (next >= OUTRO_DURATION_FRAMES) {
+        clearInterval(interval);
 
-          if (isOutroPlaying) {
-            setIsOutroPlaying(false);
-            setOutroFrame(0);
+        if (isOutroPlaying) {
+          setIsOutroPlaying(false);
+          updateOutroFrame(0);
 
-            frameRef.current = 0;
-            setFrame(0);
-            onFrameChange?.(0);
+          frameRef.current = 0;
+          setFrame(0);
+          onFrameChange?.(0);
 
-            restartPendingRef.current = false;
+          restartPendingRef.current = false;
 
-            audioPlayer.seekTo(0);
-            audioPlayer.play();
-
-            return 0;
-          }
-
-          // Manual preview: finish and hold the final design.
-          setManualOutroFinished(true);
-          return OUTRO_DURATION_FRAMES;
+          seekAudioSafely(audioPlayer, 0);
+          runSafely(() => audioPlayer.play());
+          return;
         }
-if (isOutroPlaying) {
-  onFrameChange?.(spec.baseDurationFrames + next);
-}
-        return next;
-      });
-    }, 1000 / spec.fps);
+
+        // Manual preview: finish and hold the final design.
+        setManualOutroFinished(true);
+        updateOutroFrame(OUTRO_DURATION_FRAMES);
+        return;
+      }
+
+      updateOutroFrame(next);
+      if (isOutroPlaying) {
+        onFrameChange?.(outroStartFrame + next);
+      }
+    }, 1000 / safeFps);
 
     return () => clearInterval(interval);
   }, [
@@ -796,16 +903,18 @@ if (isOutroPlaying) {
     showOutroPreview,
     manualOutroFinished,
     playing,
-    spec.fps,
+    safeFps,
     audioPlayer,
     onFrameChange,
+    effectiveMainDuration,
+    outroStartFrame,
+    updateOutroFrame,
   ]);
 
   useEffect(() => {
+    // Pausing keeps the current frame; only the fallback clock is released.
     if (!playing) {
-      frameRef.current = 0;
-      setFrame(0);
-      onFrameChange?.(0);
+      fallbackClockActiveRef.current = false;
     }
   }, [playing]);
 
@@ -813,25 +922,29 @@ if (isOutroPlaying) {
     <View
       style={styles.frame}
       onLayout={({ nativeEvent }) => {
-        const { width, height } = nativeEvent.layout;
+        const nextSize = {
+          width: nativeEvent.layout.width,
+          height: nativeEvent.layout.height,
+        };
         setFrameSize((current) =>
-          current.width === width && current.height === height
-            ? current
-            : { width, height },
+          isSameLayoutSize(current, nextSize) ? current : nextSize,
         );
       }}
     >
-      {spec.schemaVersion === 1 ? (
-        <Canvas style={StyleSheet.absoluteFill}>
-          <FrameRenderer
+      {hasFrameSize && (
+        spec.schemaVersion === 1 ? (
+          <PreviewV1
             spec={spec}
             mediaUris={mediaUris}
             mediaTypes={mediaTypes}
+            mediaTrimRanges={mediaTrimRanges}
+            featureVideoUri={featureVideoUri}
+            textValues={textValues}
             frame={frame}
+            playing={playing && !isOutroPlaying}
+            seekToken={String(seekRequestId)}
           />
-        </Canvas>
-      ) : (
-        <>
+        ) : (
           <LayerFrameRendererV2
             spec={spec}
             frame={frame}
@@ -842,187 +955,27 @@ if (isOutroPlaying) {
             playing={playing && !isOutroPlaying}
             seekToken={String(seekRequestId)}
           />
-        </>
+        )
       )}
 
-      {previousState && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              opacity: nativeVideoRendererEnabled
-                ? 1
-                : previousState.transition.opacity,
-              transform: previousVideoTransform,
-            },
-          ]}
-        >
-          {previousCells.map((cell, index) => {
-            const uri = mediaUris[cell.slotIndex];
-            const trimRange = mediaTrimRanges[cell.slotIndex];
-            if (
-              mediaTypes[cell.slotIndex] !== "video" ||
-              !uri
-            ) {
-              return null;
-            }
-
-            return (
-              <View
-                key={`previous-${previousState.cutIndex}-${cell.slotIndex}-${index}`}
-                style={[
-                  styles.videoPosition,
-                  {
-                    left: `${(cell.x / spec.width) * 100}%`,
-                    top: `${(cell.y / spec.height) * 100}%`,
-                    width: `${(cell.width / spec.width) * 100}%`,
-                    height: `${(cell.height / spec.height) * 100}%`,
-                  },
-                ]}
-              >
-                <VideoMediaLayer
-                  uri={uri}
-                  playing={false}
-                  muted
-                  seekPositionSeconds={getVideoSourceTimeSeconds(
-                    previousState.localFrame,
-                    spec.fps,
-                    trimRange,
-                  )}
-                  trimStartSeconds={(trimRange?.trimStartMs ?? 0) / 1_000}
-                  trimEndSeconds={
-                    trimRange?.trimEndMs != null
-                      ? trimRange.trimEndMs / 1_000
-                      : undefined
-                  }
-                  seekToken={`${seekRequestId}:previous:${previousState.cutIndex}`}
-                  filterMatrix={previousVideoFilterMatrix}
-                  filterType={previousState.cut.filter}
-                  blur={previousState.transition.blur}
-                  opacity={previousState.transition.opacity}
-                  flashColor={previousState.transition.flashColor}
-                  flashOpacity={previousState.transition.flashOpacity}
-                  endFadeOpacity={0}
-                  frameWidth={spec.width}
-                  frameHeight={spec.height}
-                  cellRect={[
-                    cell.x / spec.width,
-                    cell.y / spec.height,
-                    cell.width / spec.width,
-                    cell.height / spec.height,
-                  ]}
-                  framedCardConfig={getFramedCardConfig(
-                    previousState.cut.layout,
-                    previousState.cut.auraColor,
-                  )}
-                />
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      {state && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              opacity: nativeVideoRendererEnabled
-                ? 1
-                : state.transition.opacity,
-              transform: videoTransform,
-            },
-          ]}
-        >
-          {activeCells.map((cell, index) => {
-            const uri = mediaUris[cell.slotIndex];
-            const trimRange = mediaTrimRanges[cell.slotIndex];
-
-            if (
-              mediaTypes[cell.slotIndex] !== "video" ||
-              !uri
-            ) {
-              return null;
-            }
-
-            return (
-              <View
-                key={`${state.cutIndex}-${cell.slotIndex}-${index}`}
-                style={[
-                  styles.videoPosition,
-                  {
-                    left: `${(cell.x / spec.width) * 100}%`,
-                    top: `${(cell.y / spec.height) * 100}%`,
-                    width: `${(cell.width / spec.width) * 100}%`,
-                    height: `${(cell.height / spec.height) * 100}%`,
-                  },
-                ]}
-              >
-                <VideoMediaLayer
-                  uri={uri}
-                  playing={playing && !isOutroPlaying}
-                  muted
-                  seekPositionSeconds={getVideoSourceTimeSeconds(
-                    state.localFrame,
-                    spec.fps,
-                    trimRange,
-                  )}
-                  trimStartSeconds={(trimRange?.trimStartMs ?? 0) / 1_000}
-                  trimEndSeconds={
-                    trimRange?.trimEndMs != null
-                      ? trimRange.trimEndMs / 1_000
-                      : undefined
-                  }
-                  seekToken={`${seekRequestId}:${state.cutIndex}`}
-                  filterMatrix={videoFilterMatrix}
-                  filterType={state.cut.filter}
-                  blur={state.transition.blur}
-                  opacity={state.transition.opacity}
-                  flashColor={state.transition.flashColor}
-                  flashOpacity={state.transition.flashOpacity}
-                  endFadeOpacity={endFadeOpacity}
-                  frameWidth={spec.width}
-                  frameHeight={spec.height}
-                  cellRect={[
-                    cell.x / spec.width,
-                    cell.y / spec.height,
-                    cell.width / spec.width,
-                    cell.height / spec.height,
-                  ]}
-                  wipeProgress={
-                    state.cut.transitionIn === "diagonal-wipe"
-                      ? state.transition.wipeProgress
-                      : null
-                  }
-                  framedCardConfig={
-                    getFramedCardConfig(
-                      state.cut.layout,
-                      state.cut.auraColor,
-                    )
-                  }
-                />
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      {spec.schemaVersion === 1 && (
-        <TextOverlayLayer
-          spec={spec}
-          frame={frame}
-          textValues={textValues}
-        />
-      )}
-
-      {(showOutroPreview || isOutroPlaying) && outroStyle !== "none" && (
+      {(showOutroPreview || isOutroPlaying || (outroStyle !== "none" && frame >= outroStartFrame)) && outroStyle !== "none" && (
         <View style={StyleSheet.absoluteFill}>
           <OutroPreview
             outroStyle={outroStyle}
             outroData={outroData}
-            progress={outroFrame / OUTRO_DURATION_FRAMES}
+            localFrame={
+              showOutroPreview || isOutroPlaying
+                ? outroFrame
+                : Math.max(0, frame - outroStartFrame)
+            }
+            specWidth={spec.width}
+            specHeight={spec.height}
+            fps={safeFps}
+            progress={
+              (showOutroPreview || isOutroPlaying
+                ? outroFrame
+                : Math.max(0, frame - outroStartFrame)) / OUTRO_DURATION_FRAMES
+            }
           />
         </View>
       )}

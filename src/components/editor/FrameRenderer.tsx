@@ -25,6 +25,10 @@ import {
   getLayoutCells,
   type LayoutCell,
 } from "../../engine/layout";
+import {
+  V1_EFFECT_STYLE,
+  getV1CutEffects,
+} from "../../engine/v1Effects";
 
 type MediaKind = "image" | "video";
 
@@ -33,6 +37,12 @@ type Props = {
   mediaUris: (string | null)[];
   mediaTypes: MediaKind[];
   frame: number;
+  /**
+   * Size of the on-screen canvas in logical pixels. The spec is authored in
+   * spec.width x spec.height units, so the whole scene is scaled to fit.
+   */
+  viewWidth?: number;
+  viewHeight?: number;
 };
 
 function MediaCell({
@@ -42,9 +52,19 @@ function MediaCell({
   cell: LayoutCell;
   uri: string | null;
 }) {
-  const image = useImage(uri || "");
+  const image = useImage(uri || null);
 
-  if (!image) return null;
+  if (
+    !image ||
+    !Number.isFinite(cell.width) ||
+    !Number.isFinite(cell.height) ||
+    cell.width <= 0 ||
+    cell.height <= 0 ||
+    image.width() <= 0 ||
+    image.height() <= 0
+  ) {
+    return null;
+  }
 
   return (
     <SkiaImage
@@ -58,89 +78,16 @@ function MediaCell({
   );
 }
 
-function getCameraFlashOpacity(
-  frame: number,
-  duration: number,
-  intensity: number,
-): number {
-  const dur = Math.max(4, duration);
-  const k1 = dur * 0.18;
-
-  if (frame > dur) return 0;
-
-  const opacity =
-    frame <= k1
-      ? 0.95 + (0.45 - 0.95) * (frame / k1)
-      : 0.45 * (1 - (frame - k1) / (dur - k1));
-
-  return Math.max(0, Math.min(1, opacity * intensity));
-}
-
-function getGoldenSunlightOpacity(
-  frame: number,
-  duration: number,
-  intensity: number,
-): number {
-  const dur = Math.max(4, duration);
-  const k1 = dur * 0.18;
-  const k2 = dur * 0.58;
-
-  if (frame > dur) return 0;
-
-  let opacity: number;
-
-  if (frame <= k1) {
-    opacity = 0.85 + (0.95 - 0.85) * (frame / k1);
-  } else if (frame <= k2) {
-    opacity = 0.95 + (0.38 - 0.95) * ((frame - k1) / (k2 - k1));
-  } else {
-    opacity = 0.38 * (1 - (frame - k2) / (dur - k2));
-  }
-
-  return Math.max(0, Math.min(1, opacity * intensity));
-}
-
-function getFilmBurnOpacity(
-  frame: number,
-  duration: number,
-  intensity: number,
-): number {
-  const dur = Math.max(4, duration);
-  const k1 = dur * 0.18;
-  const k2 = dur * 0.58;
-
-  if (frame > dur) return 0;
-
-  let opacity: number;
-
-  if (frame <= k1) {
-    opacity = 0.70 + (0.92 - 0.70) * (frame / k1);
-  } else if (frame <= k2) {
-    opacity = 0.92 + (0.42 - 0.92) * ((frame - k1) / (k2 - k1));
-  } else {
-    opacity = 0.42 * (1 - (frame - k2) / (dur - k2));
-  }
-
-  return Math.max(0, Math.min(1, opacity * intensity));
-}
-
 export default function FrameRenderer({
   spec,
   mediaUris,
   mediaTypes,
   frame,
+  viewWidth,
+  viewHeight,
 }: Props) {
   const WIDTH = spec.width;
   const HEIGHT = spec.height;
-  const fadeFrames = spec.endFadeOutFrames ?? 0;
-
-  const endFadeOpacity =
-    fadeFrames > 0
-      ? Math.max(
-          0,
-          Math.min(1, (frame - (spec.baseDurationFrames - fadeFrames)) / fadeFrames)
-        )
-      : 0;
 
   const state = useMemo(
     () => getFrameState(spec, frame),
@@ -159,7 +106,15 @@ export default function FrameRenderer({
   }, [spec, state]);
 
   const diagonalWipePath = useMemo(() => {
-    const progress = state?.transition.wipeProgress ?? 150;
+    if (
+      state?.cut.transitionIn !== "diagonal-wipe" ||
+      WIDTH <= 0 ||
+      HEIGHT <= 0
+    ) {
+      return null;
+    }
+
+    const progress = state.transition.wipeProgress ?? 150;
 
     const x1 = (progress / 100) * WIDTH;
     const x2 = ((progress - 50) / 100) * WIDTH;
@@ -174,96 +129,12 @@ export default function FrameRenderer({
 
     return Skia.Path.MakeFromSVGString(svgPath);
   }, [
+    state?.cut.transitionIn,
     state?.transition.wipeProgress,
     WIDTH,
     HEIGHT,
   ]);
 
-  if (!state) {
-    return (
-      <Rect
-        x={0}
-        y={0}
-        width={WIDTH}
-        height={HEIGHT}
-        color={spec.backgroundColor || "#000000"}
-      />
-    );
-  }
-
-  const { cut, motion, transition } = state;
-  const showEmeraldAura = cut.filter === "emerald-aura";
-  const showCrimsonNoir = cut.filter === "crimson-noir";
-  const themeAuraOpacity = spec.themeAuraOpacity ?? 0.35;
-
-  const showThemeAura = Boolean(
-    spec.themeAuraColor && themeAuraOpacity > 0,
-  );
-  const showScanlines = spec.scanlines === true;
-
-  const localFrame = frame - cut.startFrame;
-  const duration = cut.endFrame - cut.startFrame;
-
-  const lightFxDuration = Math.max(
-    4,
-    cut.lightFxFrames ?? Math.min(18, duration),
-  );
-
-  const lightFxIntensity = cut.lightFxIntensity ?? 0.95;
-
-  const cameraFlashOpacity =
-    cut.lightFx === "camera-flash"
-      ? getCameraFlashOpacity(
-          localFrame,
-          lightFxDuration,
-          lightFxIntensity,
-        )
-      : 0;
-
-  const goldenSunlightOpacity =
-    cut.lightFx === "golden-sunlight"
-      ? getGoldenSunlightOpacity(
-          localFrame,
-          lightFxDuration,
-          lightFxIntensity,
-        )
-      : 0;
-
-  const goldenSunlightScale =
-    1 + 0.25 * Math.min(1, localFrame / lightFxDuration);
-
-  const filmBurnOpacity =
-    cut.lightFx === "film-burn"
-      ? getFilmBurnOpacity(
-          localFrame,
-          lightFxDuration,
-          lightFxIntensity,
-        )
-      : 0;
-
-  const filmBurnTranslateX =
-    -25 + 60 * Math.min(1, localFrame / lightFxDuration);
-
-  const filmBurnScale = 1.12;
-
-  const filterMatrix = getFilterMatrixForFrame(
-    cut.filter,
-    localFrame,
-    duration,
-  );
-  const previousBlurLayer =
-    previousState && previousState.transition.blur > 0 ? (
-      <Paint>
-        <Blur blur={previousState.transition.blur} />
-      </Paint>
-    ) : undefined;
-  const transitionBlurLayer =
-    transition.blur > 0 ? (
-      <Paint>
-        <Blur blur={transition.blur} />
-      </Paint>
-    ) : undefined;
-  const layout = cut.layout ?? "full";
   const cardPaddingX = WIDTH * FRAMED_CARD_STYLE.horizontalPaddingRatio;
   const cardPaddingY = HEIGHT * FRAMED_CARD_STYLE.verticalPaddingRatio;
   const cardWidth = WIDTH - cardPaddingX * 2;
@@ -272,6 +143,76 @@ export default function FrameRenderer({
     WIDTH * FRAMED_CARD_STYLE.cornerRadiusPerReferenceWidth;
   const cardBorderWidth =
     WIDTH * FRAMED_CARD_STYLE.borderWidthPerReferenceWidth;
+
+  const framedCardClip = useMemo(() => {
+    if (cardWidth <= 0 || cardHeight <= 0) return undefined;
+    // A rounded rect can be used as a clip directly; no path object needed.
+    return Skia.RRectXY(
+      Skia.XYWHRect(cardPaddingX, cardPaddingY, cardWidth, cardHeight),
+      cardRadius,
+      cardRadius,
+    );
+  }, [cardHeight, cardPaddingX, cardPaddingY, cardRadius, cardWidth]);
+
+  if (!state || WIDTH <= 0 || HEIGHT <= 0) {
+    return (
+      <Rect
+        x={0}
+        y={0}
+        width={Math.max(1, WIDTH)}
+        height={Math.max(1, HEIGHT)}
+        color={spec.backgroundColor || "#000000"}
+      />
+    );
+  }
+
+  const { cut, motion, transition } = state;
+  const effects = getV1CutEffects(spec, cut, frame);
+  const {
+    cameraFlashOpacity,
+    goldenSunlightOpacity,
+    filmBurnOpacity,
+    endFadeOpacity,
+    themeAuraOpacity,
+  } = effects;
+  const showEmeraldAura = effects.emeraldAura;
+  const showCrimsonNoir = effects.crimsonNoir;
+  const showThemeAura = effects.themeAuraColor !== null;
+  const showScanlines = effects.scanlines;
+
+  const localFrame = frame - cut.startFrame;
+  const duration = cut.endFrame - cut.startFrame;
+
+  const goldenSunlightScale =
+    1 +
+    V1_EFFECT_STYLE.goldenSunlight.radiusScaleGrowth *
+      effects.goldenSunlightGrowth;
+
+  const filmBurnTranslateX = effects.filmBurnTranslateXRatio * WIDTH;
+  const filmBurnScale = V1_EFFECT_STYLE.filmBurn.scale;
+  const sceneScaleX = viewWidth && viewWidth > 0 ? viewWidth / WIDTH : 1;
+  const sceneScaleY = viewHeight && viewHeight > 0 ? viewHeight / HEIGHT : 1;
+
+  const filterMatrix = getFilterMatrixForFrame(
+    cut.filter,
+    localFrame,
+    duration,
+  );
+  const previousBlurLayer =
+    previousState &&
+    Number.isFinite(previousState.transition.blur) &&
+    previousState.transition.blur > 0 ? (
+      <Paint>
+        <Blur blur={previousState.transition.blur} />
+      </Paint>
+    ) : undefined;
+  const transitionBlurLayer =
+    Number.isFinite(transition.blur) && transition.blur > 0 ? (
+      <Paint>
+        <Blur blur={transition.blur} />
+      </Paint>
+    ) : undefined;
+  const layout = cut.layout ?? "full";
   const cells = getLayoutCells(
     layout,
     cut.slotIndex,
@@ -302,7 +243,7 @@ export default function FrameRenderer({
   ];
 
   return (
-    <>
+    <Group transform={[{ scaleX: sceneScaleX }, { scaleY: sceneScaleY }]}>
       <Rect
         x={0}
         y={0}
@@ -443,20 +384,7 @@ export default function FrameRenderer({
             opacity={FRAMED_CARD_STYLE.backdropDimOpacity}
           />
 
-          <Group
-            clip={Skia.Path.RRect(
-              Skia.RRectXY(
-                Skia.XYWHRect(
-                  cardPaddingX,
-                  cardPaddingY,
-                  cardWidth,
-                  cardHeight,
-                ),
-                cardRadius,
-                cardRadius,
-              ),
-            )}
-          >
+          <Group clip={framedCardClip}>
           {mediaTypes[cut.slotIndex] !== "video" && (
             <Group layer={<ColorMatrix matrix={filterMatrix} />}>
               <MediaCell
@@ -538,7 +466,7 @@ export default function FrameRenderer({
           y={0}
           width={WIDTH}
           height={HEIGHT}
-          color="#FFFFFF"
+          color={V1_EFFECT_STYLE.cameraFlashColor}
           opacity={cameraFlashOpacity}
         />
       )}
@@ -547,20 +475,18 @@ export default function FrameRenderer({
         <Group blendMode="screen">
           <Circle
             cx={WIDTH * 0.5}
-            cy={HEIGHT * (806 / 1920)}
+            cy={HEIGHT * V1_EFFECT_STYLE.goldenSunlight.centerYRatio}
             r={Math.hypot(WIDTH, HEIGHT) * 0.5 * goldenSunlightScale}
             opacity={goldenSunlightOpacity}
           >
             <RadialGradient
-              c={vec(WIDTH * 0.5, HEIGHT * (806 / 1920))}
+              c={vec(
+                WIDTH * 0.5,
+                HEIGHT * V1_EFFECT_STYLE.goldenSunlight.centerYRatio,
+              )}
               r={Math.hypot(WIDTH, HEIGHT) * 0.5 * goldenSunlightScale}
-              colors={[
-                "rgba(255,255,255,0.96)",
-                "rgba(254,240,138,0.82)",
-                "rgba(251,146,60,0.45)",
-                "rgba(251,146,60,0)",
-              ]}
-              positions={[0, 0.32, 0.65, 1]}
+              colors={[...V1_EFFECT_STYLE.goldenSunlight.colors]}
+              positions={[...V1_EFFECT_STYLE.goldenSunlight.positions]}
             />
           </Circle>
         </Group>
@@ -573,24 +499,25 @@ export default function FrameRenderer({
             { translateX: filmBurnTranslateX },
             { scale: filmBurnScale },
           ]}
-          origin={vec(WIDTH * 0.25, HEIGHT * 0.35)}
+          origin={vec(
+            WIDTH * V1_EFFECT_STYLE.filmBurn.centerXRatio,
+            HEIGHT * V1_EFFECT_STYLE.filmBurn.centerYRatio,
+          )}
         >
           <Circle
-            cx={WIDTH * 0.25}
-            cy={HEIGHT * 0.35}
+            cx={WIDTH * V1_EFFECT_STYLE.filmBurn.centerXRatio}
+            cy={HEIGHT * V1_EFFECT_STYLE.filmBurn.centerYRatio}
             r={Math.hypot(WIDTH, HEIGHT) * 0.5}
             opacity={filmBurnOpacity}
           >
             <RadialGradient
-              c={vec(WIDTH * 0.25, HEIGHT * 0.35)}
+              c={vec(
+                WIDTH * V1_EFFECT_STYLE.filmBurn.centerXRatio,
+                HEIGHT * V1_EFFECT_STYLE.filmBurn.centerYRatio,
+              )}
               r={Math.hypot(WIDTH, HEIGHT) * 0.5}
-              colors={[
-                "rgba(254,215,170,0.92)",
-                "rgba(249,115,22,0.75)",
-                "rgba(225,29,72,0.38)",
-                "rgba(225,29,72,0)",
-              ]}
-              positions={[0, 0.38, 0.72, 1]}
+              colors={[...V1_EFFECT_STYLE.filmBurn.colors]}
+              positions={[...V1_EFFECT_STYLE.filmBurn.positions]}
             />
           </Circle>
         </Group>
@@ -606,12 +533,8 @@ export default function FrameRenderer({
             <RadialGradient
               c={vec(WIDTH / 2, HEIGHT / 2)}
               r={Math.hypot(WIDTH, HEIGHT) / 2}
-              colors={[
-                "rgba(16,185,129,0.06)",
-                "rgba(16,185,129,0.06)",
-                "rgba(6,78,59,0.52)",
-              ]}
-              positions={[0, 0.35, 1]}
+              colors={[...V1_EFFECT_STYLE.emeraldAura.colors]}
+              positions={[...V1_EFFECT_STYLE.emeraldAura.positions]}
             />
           </Circle>
         </Group>
@@ -627,12 +550,8 @@ export default function FrameRenderer({
             <RadialGradient
               c={vec(WIDTH / 2, HEIGHT / 2)}
               r={Math.hypot(WIDTH, HEIGHT) / 2}
-              colors={[
-                "rgba(220,38,38,0.08)",
-                "rgba(220,38,38,0.08)",
-                "rgba(69,10,10,0.55)",
-              ]}
-              positions={[0, 0.30, 1]}
+              colors={[...V1_EFFECT_STYLE.crimsonNoir.colors]}
+              positions={[...V1_EFFECT_STYLE.crimsonNoir.positions]}
             />
           </Circle>
         </Group>
@@ -640,19 +559,22 @@ export default function FrameRenderer({
 
       {showThemeAura && (
         <Circle
-          cx={WIDTH * 0.5}
-          cy={HEIGHT * 0.45}
-          r={Math.max(WIDTH, HEIGHT) * 1.2}
+          cx={WIDTH * V1_EFFECT_STYLE.themeAura.centerXRatio}
+          cy={HEIGHT * V1_EFFECT_STYLE.themeAura.centerYRatio}
+          r={Math.max(WIDTH, HEIGHT) * V1_EFFECT_STYLE.themeAura.radiusScale}
           opacity={themeAuraOpacity}
         >
           <RadialGradient
-            c={vec(WIDTH * 0.5, HEIGHT * 0.45)}
-            r={Math.max(WIDTH, HEIGHT) * 1.2}
+            c={vec(
+              WIDTH * V1_EFFECT_STYLE.themeAura.centerXRatio,
+              HEIGHT * V1_EFFECT_STYLE.themeAura.centerYRatio,
+            )}
+            r={Math.max(WIDTH, HEIGHT) * V1_EFFECT_STYLE.themeAura.radiusScale}
             colors={[
-              "rgba(0,0,0,0)",
-              spec.themeAuraColor!,
+              V1_EFFECT_STYLE.themeAura.innerColor,
+              effects.themeAuraColor ?? V1_EFFECT_STYLE.themeAura.innerColor,
             ]}
-            positions={[0.4, 1]}
+            positions={[...V1_EFFECT_STYLE.themeAura.positions]}
           />
         </Circle>
       )}
@@ -660,15 +582,19 @@ export default function FrameRenderer({
       {showScanlines && (
         <Group>
           {Array.from(
-            { length: Math.ceil(HEIGHT / 6) },
+            {
+              length: Math.ceil(
+                1 / V1_EFFECT_STYLE.scanlines.pitchRatio,
+              ),
+            },
             (_, index) => (
               <Rect
                 key={`scanline-${index}`}
                 x={0}
-                y={index * 6}
+                y={index * HEIGHT * V1_EFFECT_STYLE.scanlines.pitchRatio}
                 width={WIDTH}
-                height={2}
-                color="rgba(0,0,0,0.16)"
+                height={HEIGHT * V1_EFFECT_STYLE.scanlines.thicknessRatio}
+                color={V1_EFFECT_STYLE.scanlines.color}
               />
             ),
           )}
@@ -685,6 +611,6 @@ export default function FrameRenderer({
           opacity={endFadeOpacity}
         />
       )}
-    </>
+    </Group>
   );
 }

@@ -1,455 +1,160 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Blur,
-  Canvas,
-  ColorMatrix,
-  Group,
-  Image as SkiaImage,
-  LinearGradient,
-  Paint,
-  Paragraph,
-  PaintStyle,
-  Rect,
-  useImage,
-} from "@shopify/react-native-skia";
+// Single-canvas preview: draws with the same function as export.
+import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import type { TemplateSpecV2, LayerSpecV2 } from "../../engine/templateSpecV2";
 import {
-  evaluateClipPath,
-  evaluateNumericTrack,
-  getObjectPositionAnchors,
-  TEMPLATE_SPEC_V2_RENDERING,
-} from "../../engine/templateSpecV2";
+  Canvas, Picture, Skia, useVideo, type SkImage,
+} from "@shopify/react-native-skia";
+import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import {
-  createTextParagraph,
-  getLayerClipPath,
-  getLayerFilterMatrix,
+  drawLayerTemplateFrame, isLayerMediaVideo, isLayerOverlayVideo,
 } from "../../engine/drawLayerTemplateFrame";
-import type { VideoTrimRange } from "../../types/media";
-import { getVideoSourceTimeSeconds } from "../../features/editor/mediaTiming";
-import VideoMediaLayer from "./VideoMediaLayer";
+import type { LayerSpecV2, TemplateSpecV2 } from "../../engine/templateSpecV2";
+import { useSkiaFontsLoaded } from "../../engine/skiaFonts";
+import { resolveMediaUri } from "../../services/media";
 
+type Trim = { trimStartMs?: number | null; trimEndMs?: number | null } | null;
 type Props = {
   spec: TemplateSpecV2;
   frame: number;
   mediaUris: (string | null)[];
   mediaTypes: ("image" | "video")[];
-  mediaTrimRanges: (VideoTrimRange | null)[];
+  mediaTrimRanges: Trim[];
   textValues: Record<string, string>;
   playing: boolean;
   seekToken: string;
 };
+type Frames = Map<string, SharedValue<SkImage | null>>;
 
-function isVideoOverlay(layer: Extract<LayerSpecV2, { type: "overlay" }>) {
-  return layer.mediaKind === "video" ||
-    /(?:#|%23)video$/i.test(layer.src) ||
-    /\.(mp4|webm|mov|m4v)(\?|#|%23|$)/i.test(layer.src);
+const clean = (uri: string) => uri.replace(/(?:#|%23)(video|image)$/i, "");
+
+// Phone photos are far larger than the preview needs
+function shrink(image: SkImage | null, max = 1920) {
+  if (!image) return null;
+  const ratio = max / Math.max(image.width(), image.height());
+  if (ratio >= 1) return image;
+  const w = Math.round(image.width() * ratio), h = Math.round(image.height() * ratio);
+  const surface = Skia.Surface.MakeOffscreen(w, h);
+  if (!surface) return image;
+  surface.getCanvas().drawImageRectCubic(image,
+    Skia.XYWHRect(0, 0, image.width(), image.height()),
+    Skia.XYWHRect(0, 0, w, h), 1 / 3, 1 / 3, Skia.Paint());
+  surface.flush();
+  return surface.makeImageSnapshot().makeNonTextureImage();
 }
 
-function getLayerText(
-  layer: Extract<LayerSpecV2, { type: "text" }>,
-  textValues: Record<string, string>,
-) {
-  const value = layer.textKey ? textValues[layer.textKey] : undefined;
-  const text = typeof value === "string" ? value : layer.defaultText;
-  if (layer.textTransform === "uppercase") return text.toUpperCase();
-  if (layer.textTransform === "lowercase") return text.toLowerCase();
-  return text;
+export function useStills(uris: (string | null)[]) {
+  const [images, setImages] = useState<(SkImage | null)[]>([]);
+  const key = JSON.stringify(uris);
+  useEffect(() => {
+    let alive = true;
+    Promise.all(
+      (JSON.parse(key) as (string | null)[]).map(async (uri) => {
+        if (!uri) return null;
+        try {
+          const data = await Skia.Data.fromURI(clean(uri));
+          return shrink(Skia.Image.MakeImageFromEncoded(data));
+        } catch (error) {
+          console.warn("[preview] image failed to load", uri, error);
+          return null;
+        }
+      }),
+    ).then((loaded) => alive && setImages(loaded));
+    return () => { alive = false; };
+  }, [key]);
+  return images;
 }
 
-function LayerNodeV2({
-  spec,
-  layer,
-  frame,
-  mediaUris,
-  mediaTypes,
-  mediaTrimRanges,
-  textValues,
-  playing,
-  seekToken,
-  frameWidth,
-}: Props & {
-  layer: LayerSpecV2;
-  frameWidth: number;
+export function VideoSource({ id, uri, active, startMs, playing, seekToken, frames }: {
+  id: string; uri: string; active: boolean; startMs: number;
+  playing: boolean; seekToken: string; frames: Frames;
 }) {
-  const [bounds, setBounds] = useState({ width: 0, height: 0 });
-  const defaults = TEMPLATE_SPEC_V2_RENDERING.defaults;
-  const localFrame = frame - layer.startFrame;
-  const transform = layer.transform ?? {};
-  const left = evaluateNumericTrack(transform.x, localFrame, defaults.x);
-  const top = evaluateNumericTrack(transform.y, localFrame, defaults.y);
-  const width = evaluateNumericTrack(transform.width, localFrame, defaults.width);
-  const height = evaluateNumericTrack(transform.height, localFrame, defaults.height);
-  const scale = evaluateNumericTrack(transform.scale, localFrame, defaults.scale);
-  const rotation = evaluateNumericTrack(transform.rotation, localFrame, defaults.rotation);
-  const opacity = Math.max(
-    0,
-    Math.min(1, evaluateNumericTrack(transform.opacity, localFrame, defaults.opacity)),
-  );
-  const pixelScale = frameWidth / TEMPLATE_SPEC_V2_RENDERING.referenceWidth;
-  const radius = Math.max(
-    0,
-    evaluateNumericTrack(transform.borderRadius, localFrame, defaults.borderRadius) * pixelScale,
-  );
-
-  const mediaVideo = layer.type === "media" &&
-    mediaTypes[layer.slotIndex] === "video";
-  const overlayVideo = layer.type === "overlay" && isVideoOverlay(layer);
-  const source = layer.type === "media"
-    ? mediaUris[layer.slotIndex]
-    : layer.type === "overlay"
-      ? layer.src.replace(/(?:#|%23)video$/i, "")
-      : null;
-  const isVideo = mediaVideo || overlayVideo;
-  const imageUri = layer.type === "media"
-    ? mediaVideo ? null : mediaUris[layer.slotIndex]
-    : layer.type === "overlay" && !overlayVideo
-      ? layer.src.replace(/(?:#|%23)image$/i, "")
-      : null;
-  const image = useImage(imageUri ?? "");
-  const clip = useMemo(
-    () => getLayerClipPath(layer.clipPath, localFrame, bounds.width, bounds.height),
-    [bounds.height, bounds.width, layer.clipPath, localFrame],
-  );
-  const evaluatedClip = useMemo(
-    () => evaluateClipPath(layer.clipPath, localFrame),
-    [layer.clipPath, localFrame],
-  );
-
-  useEffect(() => () => clip?.dispose(), [clip]);
-
-  const text = layer.type === "text"
-    ? getLayerText(layer, textValues)
-    : "";
-  const textParagraph = useMemo(
-    () =>
-      layer.type === "text" && text
-        ? createTextParagraph(
-            layer,
-            text,
-            bounds.width,
-            pixelScale,
-            PaintStyle.Fill,
-            layer.color ?? defaults.textColor,
-            1,
-            undefined,
-            true,
-          )
-        : null,
-    [bounds.width, defaults.textColor, layer, pixelScale, text],
-  );
-  const textStrokeParagraph = useMemo(
-    () =>
-      layer.type === "text" &&
-      text &&
-      layer.strokeWidth &&
-      layer.strokeWidth > 0
-        ? createTextParagraph(
-            layer,
-            text,
-            bounds.width,
-            pixelScale,
-            PaintStyle.Stroke,
-            layer.strokeColor ?? defaults.textColor,
-            1,
-          )
-        : null,
-    [bounds.width, defaults.textColor, layer, pixelScale, text],
-  );
-  useEffect(
-    () => () => {
-      textParagraph?.dispose();
-      textStrokeParagraph?.dispose();
-    },
-    [textParagraph, textStrokeParagraph],
-  );
-
-  if (frame < layer.startFrame || frame >= layer.endFrame || opacity === 0) {
-    return null;
-  }
-
-  const nodeStyle = {
-    position: "absolute" as const,
-    left: `${left}%`,
-    top: `${top}%`,
-    width: `${width}%`,
-    height: `${height}%`,
-    opacity,
-    zIndex: layer.zIndex ?? 0,
-    overflow: layer.type === "text" ? "visible" as const : "hidden" as const,
-    borderRadius: radius,
-    transform: [{ rotate: `${rotation}deg` }, { scale }],
-    ...(isVideo && layer.blendMode && layer.blendMode !== "normal"
-      ? { mixBlendMode: layer.blendMode }
-      : {}),
-  };
-
-  const content = (() => {
-    if (isVideo && source) {
-      const trimRange = layer.type === "media"
-        ? mediaTrimRanges[layer.slotIndex]
-        : null;
-      const mediaScale = layer.type === "media"
-        ? evaluateNumericTrack(layer.mediaScale, localFrame, defaults.mediaScale)
-        : 1;
-      const mediaOffsetX = layer.type === "media"
-        ? evaluateNumericTrack(layer.mediaOffsetX, localFrame, defaults.mediaOffsetX)
-        : 0;
-      const mediaOffsetY = layer.type === "media"
-        ? evaluateNumericTrack(layer.mediaOffsetY, localFrame, defaults.mediaOffsetY)
-        : 0;
-      return (
-        <View style={StyleSheet.absoluteFill}>
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                transform: [
-                  { translateX: `${mediaOffsetX}%` },
-                  { translateY: `${mediaOffsetY}%` },
-                  { scale: mediaScale },
-                ],
-              },
-            ]}
-          >
-            <VideoMediaLayer
-              uri={source}
-              playing={playing}
-              muted
-              seekPositionSeconds={layer.type === "media"
-                ? getVideoSourceTimeSeconds(localFrame, spec.fps, trimRange)
-                : localFrame / spec.fps}
-              seekToken={`${seekToken}:${layer.id}`}
-              trimStartSeconds={(trimRange?.trimStartMs ?? 0) / 1000}
-              trimEndSeconds={trimRange?.trimEndMs != null
-                ? trimRange.trimEndMs / 1000
-                : undefined}
-              clipPath={evaluatedClip}
-              objectPosition={layer.type === "media"
-                ? getObjectPositionAnchors(layer.objectPosition)
-                : undefined}
-              filterMatrix={getLayerFilterMatrix(layer, localFrame)}
-              blur={evaluateNumericTrack(layer.filter?.blur, localFrame, defaults.blur) * pixelScale}
-              frameWidth={bounds.width}
-              frameHeight={bounds.height}
-            />
-          </View>
-        </View>
-      );
-    }
-
-    if (layer.type === "shape") {
-      const gradient = layer.gradient;
-      const radians = ((gradient?.angle ?? defaults.gradientAngle) * Math.PI) / 180;
-      const dx = Math.sin(radians) * bounds.width / 2;
-      const dy = -Math.cos(radians) * bounds.height / 2;
-      const colors = gradient?.stops.map((stop) => stop.color);
-      const locations = gradient?.stops.map((stop) => stop.offset);
-      return (
-        <>
-          {layer.shadowColor && layer.shadowBlur ? (
-            <Group layer={<Paint><Blur blur={layer.shadowBlur * pixelScale} mode="decal" /></Paint>}>
-              <Rect
-                x={0}
-                y={0}
-                width={bounds.width}
-                height={bounds.height}
-                color={layer.shadowColor}
-              />
-            </Group>
-          ) : null}
-          <Rect
-            x={0}
-            y={0}
-            width={bounds.width}
-            height={bounds.height}
-            color={gradient?.stops[0]?.color ?? layer.fill ?? defaults.shapeFill}
-          >
-            {colors && colors.length >= 2 && (
-              <LinearGradient
-                start={{
-                  x: bounds.width / 2 - dx,
-                  y: bounds.height / 2 - dy,
-                }}
-                end={{
-                  x: bounds.width / 2 + dx,
-                  y: bounds.height / 2 + dy,
-                }}
-                colors={colors}
-                positions={locations}
-                mode="clamp"
-              />
-            )}
-          </Rect>
-        </>
-      );
-    }
-
-    if (layer.type === "text" && textParagraph) {
-      const top = (bounds.height - textParagraph.getHeight()) / 2;
-      return (
-        <>
-          {textStrokeParagraph && (
-            <Group transform={[{ translateY: top }]}>
-              <Paragraph
-                paragraph={textStrokeParagraph}
-                x={0}
-                y={0}
-                width={bounds.width}
-              />
-            </Group>
-          )}
-          <Group transform={[{ translateY: top }]}>
-            <Paragraph
-              paragraph={textParagraph}
-              x={0}
-              y={0}
-              width={bounds.width}
-            />
-          </Group>
-        </>
-      );
-    }
-
-    if (image) {
-      const imageWidth = image.width();
-      const imageHeight = image.height();
-      const fitScale = Math.max(bounds.width / imageWidth, bounds.height / imageHeight);
-      const renderedWidth = imageWidth * fitScale;
-      const renderedHeight = imageHeight * fitScale;
-      const objectPosition = layer.type === "media"
-        ? layer.objectPosition
-        : undefined;
-      const [anchorX, anchorY] = getObjectPositionAnchors(objectPosition);
-      const mediaScale = layer.type === "media"
-        ? evaluateNumericTrack(layer.mediaScale, localFrame, 1)
-        : 1;
-      const offsetX = layer.type === "media"
-        ? (evaluateNumericTrack(layer.mediaOffsetX, localFrame, 0) / 100) * bounds.width
-        : 0;
-      const offsetY = layer.type === "media"
-        ? (evaluateNumericTrack(layer.mediaOffsetY, localFrame, 0) / 100) * bounds.height
-        : 0;
-      return (
-        <Group
-          transform={[
-            { translateX: bounds.width / 2 + offsetX },
-            { translateY: bounds.height / 2 + offsetY },
-            { scale: mediaScale },
-            { translateX: -bounds.width / 2 },
-            { translateY: -bounds.height / 2 },
-          ]}
-        >
-          <SkiaImage
-            image={image}
-            x={(bounds.width - renderedWidth) * anchorX}
-            y={(bounds.height - renderedHeight) * anchorY}
-            width={renderedWidth}
-            height={renderedHeight}
-            fit="fill"
-          />
-        </Group>
-      );
-    }
-    return null;
-  })();
-
-  return (
-    <View
-      onLayout={({ nativeEvent }) => setBounds({
-        width: nativeEvent.layout.width,
-        height: nativeEvent.layout.height,
-      })}
-      style={nodeStyle}
-    >
-      {isVideo ? (
-        content
-      ) : (
-        <Canvas style={StyleSheet.absoluteFill}>
-          <Group
-            blendMode={layer.blendMode === "normal" ? "srcOver" : layer.blendMode}
-            clip={clip ?? undefined}
-          >
-            <Group
-              layer={evaluateNumericTrack(layer.filter?.blur, localFrame, defaults.blur) > 0
-                ? (
-                    <Paint>
-                      <Blur
-                        blur={evaluateNumericTrack(layer.filter?.blur, localFrame, defaults.blur) * pixelScale}
-                        mode="decal"
-                      />
-                    </Paint>
-                  )
-                : undefined}
-            >
-              <Group layer={<ColorMatrix matrix={getLayerFilterMatrix(layer, localFrame)} />}>
-                {content}
-              </Group>
-            </Group>
-          </Group>
-        </Canvas>
-      )}
-    </View>
-  );
+  const paused = useSharedValue(true);
+  const seek = useSharedValue<number | null>(null);
+  const { currentFrame } = useVideo(clean(uri), { paused, seek, volume: 0 });
+  useEffect(() => { paused.value = !(playing && active); }, [playing, active, paused]);
+  // While paused, follow the slider. While playing, seek only on entry or a user seek.
+  const target = playing ? (active ? 0 : -1) : Math.round(startMs);
+  useEffect(() => { seek.value = startMs; }, [active, seekToken, target, seek]);
+  useEffect(() => {
+    frames.set(id, currentFrame);
+    return () => { frames.delete(id); };
+  }, [id, currentFrame, frames]);
+  return null;
 }
 
 export default function LayerFrameRendererV2({
-  spec,
-  frame,
-  mediaUris,
-  mediaTypes,
-  mediaTrimRanges,
-  textValues,
-  playing,
-  seekToken,
+  spec, frame, mediaUris, mediaTypes, mediaTrimRanges, textValues, playing, seekToken,
 }: Props) {
-  const [frameWidth, setFrameWidth] = useState(0);
-  const activeLayers = spec.layers
-    .filter((layer) => frame >= layer.startFrame && frame < layer.endFrame)
-    .sort((left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0));
-  const fadeFrames = spec.endFadeOutFrames ?? 0;
-  const fadeOpacity = fadeFrames > 0
-    ? Math.max(
-        0,
-        Math.min(
-          1,
-          (frame - (spec.baseDurationFrames - fadeFrames)) / fadeFrames,
-        ),
-      )
-    : 0;
+  const [width, setWidth] = useState(0);
+  const fontsLoaded = useSkiaFontsLoaded();
+  void fontsLoaded;
+  const [frames] = useState<Frames>(() => new Map());
+  const images = useStills(mediaUris.map((uri, i) => (mediaTypes[i] === "video" ? null : uri)));
+
+  const overlays = spec.layers.filter((l) => l.type === "overlay" && !isLayerOverlayVideo(l)) as
+    Extract<LayerSpecV2, { type: "overlay" }>[];
+  const overlayStills = useStills(overlays.map((l) => resolveMediaUri(l.src) || null));
+
+  const videos = spec.layers.flatMap((layer) => {
+    if (frame < layer.startFrame || frame >= layer.endFrame + 6) return [];
+    const isMedia = layer.type === "media" && isLayerMediaVideo(layer, mediaTypes);
+    if (!isMedia && !isLayerOverlayVideo(layer)) return [];
+    const uri = layer.type === "media" ? mediaUris[layer.slotIndex]
+      : layer.type === "overlay" ? resolveMediaUri(layer.src) : null;
+    if (!uri) return [];
+    const trim = layer.type === "media" ? mediaTrimRanges[layer.slotIndex] : null;
+    const local = Math.max(0, frame - layer.startFrame);
+    return [{
+      id: layer.id, uri, active: frame >= layer.startFrame && frame < layer.endFrame,
+      startMs: (trim?.trimStartMs ?? 0) + (local / spec.fps) * 1000,
+    }];
+  });
+
+  // While paused, redraw so a newly decoded video frame shows after scrubbing
+  const [, redraw] = useState(0);
+  const needsRedraw = !playing && videos.length > 0;
+  useEffect(() => {
+    if (!needsRedraw) return;
+    const id = setInterval(() => redraw((n) => n + 1), 100);
+    return () => clearInterval(id);
+  }, [needsRedraw]);
+
+  let picture = null;
+  if (width > 0) {
+    const videoImages = new Map<string, SkImage>();
+    frames.forEach((value, id) => {
+      try {
+        if (value.value) videoImages.set(id, value.value);
+      } catch {
+        // A video source can release its frame while the preview is redrawing.
+      }
+    });
+    const overlayImages = new Map<string, SkImage>();
+    overlays.forEach((l, i) => {
+      const image = overlayStills[i];
+      if (image) overlayImages.set(l.id, image);
+    });
+    const scale = width / spec.width;
+    const recorder = Skia.PictureRecorder();
+    const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, spec.height * scale));
+    canvas.scale(scale, scale);
+    try {
+      drawLayerTemplateFrame(canvas, { spec, frame, images, videoImages, overlayImages, textValues });
+    } catch (error) {
+      console.warn("[preview] draw failed at frame", frame, error);
+    }
+    picture = recorder.finishRecordingAsPicture();
+  }
 
   return (
-    <View
-      onLayout={({ nativeEvent }) => setFrameWidth(nativeEvent.layout.width)}
-      style={[
-        StyleSheet.absoluteFill,
-        { backgroundColor: spec.backgroundColor ?? TEMPLATE_SPEC_V2_RENDERING.defaults.backgroundColor },
-      ]}
-    >
-      {activeLayers.map((layer) => (
-        <LayerNodeV2
-          key={layer.id}
-          spec={spec}
-          layer={layer}
-          frame={frame}
-          mediaUris={mediaUris}
-          mediaTypes={mediaTypes}
-          mediaTrimRanges={mediaTrimRanges}
-          textValues={textValues}
-          playing={playing}
-          seekToken={seekToken}
-          frameWidth={frameWidth}
-        />
+    <View style={StyleSheet.absoluteFill} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      {videos.map((v) => (
+        <VideoSource key={`${v.id}:${v.uri}`} {...v} playing={playing}
+          seekToken={seekToken} frames={frames} />
       ))}
-      {fadeOpacity > 0 && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: "#000000", opacity: fadeOpacity, zIndex: 1000000 },
-          ]}
-        />
-      )}
+      <Canvas style={StyleSheet.absoluteFill}>
+        {picture ? <Picture picture={picture} /> : null}
+      </Canvas>
     </View>
   );
 }

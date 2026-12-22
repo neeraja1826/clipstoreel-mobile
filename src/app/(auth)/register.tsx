@@ -127,12 +127,17 @@ export default function RegisterScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 12 : 0}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+          bounces={false}
+          contentInsetAdjustmentBehavior="automatic"
+          nestedScrollEnabled
         >
           <View style={styles.card}>
             <View style={styles.starterPill}>
@@ -153,7 +158,7 @@ export default function RegisterScreen() {
                 <Gift size={14} color="#059669" />
                 <Text style={styles.refBannerText}>
                   Code <Text style={styles.refBold}>{pendingCode}</Text> ready —
-                  you earn +3 extra credits!
+                  your friend gets +1 free clean export when you join.
                 </Text>
               </View>
             ) : (
@@ -317,6 +322,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: "center",
     padding: 18,
+    paddingBottom: 36,
   },
   card: {
     backgroundColor: "#ffffff",
