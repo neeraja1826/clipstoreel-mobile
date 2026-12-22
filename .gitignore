@@ -9,6 +9,7 @@ web-build/
 expo-env.d.ts
 
 # Native build outputs
+/android/
 android/.gradle/
 android/build/
 android/app/build/
