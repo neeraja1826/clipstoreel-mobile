@@ -8,6 +8,10 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ensureSkiaFontsLoaded } from "../engine/skiaFonts";
 import { AuthProvider, useAuth } from "../context/AuthContext";
+import {
+  registerForPushNotificationsAsync,
+  subscribeNotificationNavigation,
+} from "../services/notifications";
 import { InviteFriendsModal } from "../components/InviteFriendsModal";
 import {
   ReferralCelebrationModal,
@@ -23,7 +27,7 @@ const hideNativeSplash = () => void SplashScreen.hideAsync();
 function StartupVideoSplash() {
   const [visible, setVisible] = useState(true);
   const player = useVideoPlayer(
-    require("../../assets/ctrm splash screen.mp4"),
+    require("../../assets/CTRM-9-20-Splash-screen.mp4"),
     (instance) => {
       instance.loop = false;
       instance.muted = true;
@@ -64,7 +68,7 @@ function StartupVideoSplash() {
       <VideoView
         player={player}
         style={StyleSheet.absoluteFill}
-        contentFit="contain"
+        contentFit="cover"
         nativeControls={false}
         surfaceType="textureView"
         onFirstFrameRender={hideNativeSplash}
@@ -75,6 +79,7 @@ function StartupVideoSplash() {
 
 function GlobalAuthModals() {
   const {
+    user,
     inviteModalOpen,
     closeInviteModal,
     referralModalOpen,
@@ -83,6 +88,16 @@ function GlobalAuthModals() {
     referralCelebration,
     closeReferralCelebration,
   } = useAuth();
+
+  useEffect(() => {
+    const sub = subscribeNotificationNavigation();
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    void registerForPushNotificationsAsync();
+  }, [user?.id]);
 
   return (
     <>
@@ -123,6 +138,7 @@ export default function RootLayout() {
             <Stack.Screen name="auth/callback" />
             <Stack.Screen name="+not-found" />
             <Stack.Screen name="pricing" />
+            <Stack.Screen name="notifications" />
             <Stack.Screen name="privacy" />
             <Stack.Screen name="terms" />
             <Stack.Screen name="refund-policy" />

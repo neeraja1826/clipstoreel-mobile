@@ -286,6 +286,7 @@ export default function TemplateEditorScreen() {
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(
     null,
   );
+  const [movingSlotIndex, setMovingSlotIndex] = useState<number | null>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [committedMediaUris, setCommittedMediaUris] = useState<
     (string | null)[]
@@ -310,7 +311,7 @@ export default function TemplateEditorScreen() {
   const [showTourModal, setShowTourModal] = useState(false);
   const [showFullscreenPreview, setShowFullscreenPreview] = useState(false);
   const [showGpuNoticeModal, setShowGpuNoticeModal] = useState(false);
-  const [unsupportedVideoCount, setUnsupportedVideoCount] = useState(0);
+  const [selectedVideoCount, setSelectedVideoCount] = useState(0);
   const [showResolutionModal, setShowResolutionModal] = useState(false);
   const [selectedResolution, setSelectedResolution] = useState<ResolutionOption["id"]>(DEFAULT_RESOLUTION_ID);
   const [resolutionPickerForExport, setResolutionPickerForExport] =
@@ -629,13 +630,11 @@ export default function TemplateEditorScreen() {
     return false;
   }
 
-  function keepSelectedPhotos(selected: SelectedMedia[]): SelectedMedia[] {
-    const photos = selected.filter((media) => media.type !== "video");
-    const removedVideoCount = selected.length - photos.length;
-    if (removedVideoCount > 0) {
-      setUnsupportedVideoCount(removedVideoCount);
+  function warnAboutSelectedVideos(selected: SelectedMedia[]) {
+    const videoCount = selected.filter((media) => media.type === "video").length;
+    if (videoCount > 0) {
+      setSelectedVideoCount(videoCount);
     }
-    return photos;
   }
 
   async function handlePickMedia(slotIndex: number) {
@@ -649,25 +648,24 @@ export default function TemplateEditorScreen() {
         "mixed",
       );
 
-      const photos = keepSelectedPhotos(selected);
-      if (photos.length === 0) return;
+      if (selected.length === 0) return;
 
       setEditorSlots((currentSlots) => {
         let next = currentSlots;
-        photos.forEach((media, offset) => {
+        selected.forEach((media, offset) => {
           const targetIndex = slotIndex + offset;
           if (targetIndex >= template.maxSlots) return;
           next = assignMedia(next, targetIndex, media);
         });
         return next;
       });
-      const cropItems = photos
+      const cropItems = selected
         .map((media, offset) => ({
           slotIndex: slotIndex + offset,
           isLandscapeAutoPrompt: Boolean(media.needsCropPrompt),
         }))
         .filter((item) => item.slotIndex < template.maxSlots)
-        .filter((item) => photos[item.slotIndex - slotIndex]?.needsCropPrompt);
+        .filter((item) => selected[item.slotIndex - slotIndex]?.needsCropPrompt);
       setCropQueue((current) => [...current, ...cropItems]);
       setHasUnappliedChanges(true);
       setShowEmptySlotPrompt(false);
@@ -688,43 +686,47 @@ export default function TemplateEditorScreen() {
 
     try {
       setPickingSlot(0);
-      const selected = keepSelectedPhotos(
-        await pickMedia(template.maxSlots, "mixed"),
-      );
+      const selected = await pickMedia(template.maxSlots, "mixed");
       if (selected.length === 0) return;
 
-      setEditorSlots((currentSlots) => {
-        let next = currentSlots;
-        let selectedIndex = 0;
+      let nextSlots = editorSlots;
+      const assignedSlotIndices: number[] = [];
+      let selectedIndex = 0;
 
-        for (
-          let index = 0;
-          index < next.length && selectedIndex < selected.length;
-          index += 1
-        ) {
-          if (next[index].media) continue;
-          next = assignMedia(next, next[index].slotIndex, selected[selectedIndex]);
-          selectedIndex += 1;
+      for (
+        let index = 0;
+        index < nextSlots.length && selectedIndex < selected.length;
+        index += 1
+      ) {
+        if (nextSlots[index].media) continue;
+        const slotIndex = nextSlots[index].slotIndex;
+        nextSlots = assignMedia(nextSlots, slotIndex, selected[selectedIndex]);
+        assignedSlotIndices[selectedIndex] = slotIndex;
+        selectedIndex += 1;
+      }
+
+      for (
+        let index = 0;
+        index < nextSlots.length && selectedIndex < selected.length;
+        index += 1
+      ) {
+        const slotIndex = nextSlots[index].slotIndex;
+        nextSlots = assignMedia(nextSlots, slotIndex, selected[selectedIndex]);
+        assignedSlotIndices[selectedIndex] = slotIndex;
+        selectedIndex += 1;
+      }
+
+      setEditorSlots(nextSlots);
+      const cropItems = selected.flatMap((media, mediaIndex) => {
+        const slotIndex = assignedSlotIndices[mediaIndex];
+        if (media.type !== "image" || !media.needsCropPrompt || slotIndex === undefined) {
+          return [];
         }
-
-        for (
-          let index = 0;
-          index < next.length && selectedIndex < selected.length;
-          index += 1
-        ) {
-          next = assignMedia(next, next[index].slotIndex, selected[selectedIndex]);
-          selectedIndex += 1;
-        }
-
-        return next;
-      });
-      const cropItems = selected
-        .map((media, offset) => ({
-          slotIndex: offset,
+        return [{
+          slotIndex,
           isLandscapeAutoPrompt: Boolean(media.needsCropPrompt),
-        }))
-        .filter((item) => item.slotIndex < template.maxSlots)
-        .filter((item) => selected[item.slotIndex]?.needsCropPrompt);
+        }];
+      });
       setCropQueue((current) => [...current, ...cropItems]);
       setHasUnappliedChanges(true);
       setShowEmptySlotPrompt(false);
@@ -964,6 +966,10 @@ export default function TemplateEditorScreen() {
         outroStyle,
         outroData,
         textValues,
+        quality:
+          selectedResolution === "4k" || selectedResolution === "2k"
+            ? selectedResolution
+            : "1080p",
         onProgress: setExportProgress,
         onJobCreated: setExportJobId,
       });
@@ -1009,6 +1015,7 @@ export default function TemplateEditorScreen() {
     if (!template || !spec || isExporting || !requireAuth()) return;
     // Always ask for the quality right before exporting.
     setResolutionPickerForExport(true);
+    setPlaying(false);
     setShowResolutionModal(true);
   }
 
@@ -1270,7 +1277,10 @@ export default function TemplateEditorScreen() {
         </View>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() => setShowResolutionModal(true)}
+            onPress={() => {
+              setPlaying(false);
+              setShowResolutionModal(true);
+            }}
             style={styles.resolutionBadge}
           >
             <Text style={styles.resolutionText}>
@@ -1436,7 +1446,7 @@ export default function TemplateEditorScreen() {
                     customAudioUri={customAudioUri}
                     audioVolume={audioVolume}
                     muteMusic={muteMusic}
-                    playing={playing}
+                    playing={playing && !showResolutionModal && !isExporting && !watermarkModalOpen}
                     seekFrame={seekFrame}
                     seekRequestId={seekRequestId}
                     showSafeZones={showSafeZones}
@@ -1769,6 +1779,32 @@ export default function TemplateEditorScreen() {
           />
         )}
 
+        {selectedMediaCount > 0 && (
+          <Pressable
+            onPress={() => {
+              setEditorSlots((currentSlots) =>
+                currentSlots.map((slot) => ({ ...slot, media: null })),
+              );
+              setHasUnappliedChanges(true);
+              setSelectedSlotIndex(null);
+            }}
+            style={{
+              alignSelf: "flex-end",
+              marginTop: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor: "#fef2f2",
+              borderWidth: 1,
+              borderColor: "#fecaca",
+            }}
+          >
+            <Text style={{ color: "#dc2626", fontSize: 12, fontWeight: "700" }}>
+              Remove All ({selectedMediaCount})
+            </Text>
+          </Pressable>
+        )}
+
         <Pressable
           onPress={handleBulkPickMedia}
           disabled={pickingSlot !== null}
@@ -1805,24 +1841,64 @@ export default function TemplateEditorScreen() {
           </Text>
         </Pressable>
 
+        {movingSlotIndex !== null && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: "#ede9fe",
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              borderRadius: 10,
+              marginBottom: 8,
+            }}
+          >
+            <Text style={{ color: "#5b21b6", fontSize: 12, fontWeight: "600" }}>
+              Moving Slot {movingSlotIndex + 1} — tap any slot to place it
+            </Text>
+            <Pressable onPress={() => setMovingSlotIndex(null)}>
+              <Text style={{ color: "#7c3aed", fontSize: 12, fontWeight: "700" }}>
+                Cancel
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
         <View style={styles.mediaGrid}>
-          {editorSlots.map((slot) => {
+          {editorSlots.map((slot, arrayIndex) => {
             const index = slot.slotIndex;
             const selectedMedia = slot.media;
             const isVideo = selectedMedia?.type === "video";
+            const isMoving = movingSlotIndex === arrayIndex;
             const mediaUri =
               selectedMedia?.uri ??
               resolveMediaUri(template.defaultMedia[index]);
 
             return (
               <Pressable
-                style={styles.mediaGridItem}
+                style={[
+                  styles.mediaGridItem,
+                  isMoving && { borderWidth: 2, borderColor: "#7c3aed", opacity: 0.75 },
+                ]}
                 key={index}
-                onPress={() =>
-                  selectedMedia
-                    ? setSelectedSlotIndex(index)
-                    : handlePickMedia(index)
-                }
+                onLongPress={() => {
+                  if (selectedMedia) setMovingSlotIndex(arrayIndex);
+                }}
+                onPress={() => {
+                  if (movingSlotIndex !== null) {
+                    if (movingSlotIndex !== arrayIndex) {
+                      handleReorderMedia(movingSlotIndex, arrayIndex);
+                    }
+                    setMovingSlotIndex(null);
+                    return;
+                  }
+                  if (selectedMedia) {
+                    setSelectedSlotIndex(index);
+                  } else {
+                    handlePickMedia(index);
+                  }
+                }}
               >
                 <View
                   style={[
@@ -1838,10 +1914,6 @@ export default function TemplateEditorScreen() {
                       style={StyleSheet.absoluteFill}
                       resizeMode="cover"
                     />
-                  ) : mediaUri && isVideo ? (
-                    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                      <VideoMediaLayer uri={mediaUri} playing={false} muted />
-                    </View>
                   ) : (
                     <View style={styles.videoPlaceholder}>
                       <Film size={23} color="#a78bfa" />
@@ -2623,10 +2695,10 @@ export default function TemplateEditorScreen() {
       </Modal>
 
       <Modal
-        visible={unsupportedVideoCount > 0}
+        visible={selectedVideoCount > 0}
         transparent
         animationType="fade"
-        onRequestClose={() => setUnsupportedVideoCount(0)}
+        onRequestClose={() => setSelectedVideoCount(0)}
       >
         <View style={styles.unsupportedVideoBackdrop}>
           <View style={styles.unsupportedVideoCard}>
@@ -2643,12 +2715,12 @@ export default function TemplateEditorScreen() {
                 </View>
               </View>
               <Text style={styles.unsupportedVideoTitle}>
-                Video clip{unsupportedVideoCount === 1 ? "" : "s"} removed
+                Video clip{selectedVideoCount === 1 ? "" : "s"} selected
               </Text>
               <Text style={styles.unsupportedVideoSubtitle}>
-                {unsupportedVideoCount} selected video
-                {unsupportedVideoCount === 1 ? " was" : "s were"} removed
-                automatically to keep the preview stable.
+                {selectedVideoCount} selected video
+                {selectedVideoCount === 1 ? " is" : "s are"} kept. Video
+                previews may be unstable on some devices.
               </Text>
             </LinearGradient>
 
@@ -2656,12 +2728,12 @@ export default function TemplateEditorScreen() {
               <View style={styles.unsupportedVideoInfo}>
                 <CheckCircle2 size={17} color="#059669" />
                 <Text style={styles.unsupportedVideoInfoText}>
-                  Any photos you selected were kept. Choose photos for these
-                  template slots.
+                  Your video clip will be added. If the preview freezes or
+                  crashes, remove the clip and choose a photo instead.
                 </Text>
               </View>
               <Pressable
-                onPress={() => setUnsupportedVideoCount(0)}
+                onPress={() => setSelectedVideoCount(0)}
                 style={styles.unsupportedVideoButton}
               >
                 <Text style={styles.unsupportedVideoButtonText}>Got it</Text>
@@ -2767,11 +2839,21 @@ export default function TemplateEditorScreen() {
 
             {selectedSlotMedia?.type === "video" && (
               <View style={styles.videoTrimSection}>
-                <Text style={styles.slotSheetLabel}>Trim Video &amp; Audio</Text>
+                <View style={styles.videoTrimLabelRow}>
+                  <Text style={styles.slotSheetLabel}>Trim Video &amp; Audio</Text>
+                  {trimDurationMs >= 200 && (
+                    <Text style={styles.videoTrimTime}>
+                      Selected: {formatTrimTime(selectedTrimEndMs - selectedTrimStartMs)} / {formatTrimTime(trimDurationMs)}
+                    </Text>
+                  )}
+                </View>
+                <Text style={styles.videoTrimHint}>
+                  Slide Start &amp; End to pick which part of your video plays in preview and export.
+                </Text>
                 {trimDurationMs >= 200 ? (
                   <>
                     <View style={styles.videoTrimLabelRow}>
-                      <Text style={styles.videoTrimLabel}>Start</Text>
+                      <Text style={styles.videoTrimLabel}>Start from</Text>
                       <Text style={styles.videoTrimTime}>
                         {formatTrimTime(selectedTrimStartMs)}
                       </Text>
@@ -2793,7 +2875,7 @@ export default function TemplateEditorScreen() {
                       }
                     />
                     <View style={styles.videoTrimLabelRow}>
-                      <Text style={styles.videoTrimLabel}>End</Text>
+                      <Text style={styles.videoTrimLabel}>End at</Text>
                       <Text style={styles.videoTrimTime}>
                         {formatTrimTime(selectedTrimEndMs)}
                       </Text>
@@ -2816,7 +2898,7 @@ export default function TemplateEditorScreen() {
                     />
                     <Text style={styles.videoTrimHint}>
                       If a template cut is longer than this range, the selected
-                      video and its original audio repeat together.
+                      video portion loops.
                     </Text>
                     <Pressable
                       onPress={() =>

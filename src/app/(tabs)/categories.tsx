@@ -151,7 +151,6 @@ export default function CategoriesScreen() {
         </View>
 
         <View style={styles.headerRight}>
-          <UserAccountMenu compact />
           <Pressable
             onPress={() => setStudioModalOpen(true)}
             style={styles.studioPill}
@@ -159,6 +158,7 @@ export default function CategoriesScreen() {
             <Text style={styles.studioPillText}>Studio</Text>
             <ArrowRight size={12} color="#ffffff" />
           </Pressable>
+          <UserAccountMenu compact />
         </View>
       </View>
 
@@ -174,158 +174,158 @@ export default function CategoriesScreen() {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             {...revealScrollProps}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                void loadData();
-              }}
-              tintColor="#7c3aed"
-            />
-          }
-        >
-          <LinearGradient
-            colors={[
-              "rgba(124, 58, 237, 0.12)",
-              "rgba(225, 29, 72, 0.08)",
-              "#ffffff",
-            ]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.heroCard}
-          >
-            <View style={styles.badgeRow}>
-              <View style={styles.catBadge}>
-                <LayoutGrid size={12} color="#7c3aed" />
-                <Text style={styles.catBadgeText}>All Categories</Text>
-              </View>
-              <View style={styles.countPill}>
-                <Text style={styles.countPillText}>
-                  {filteredCategories.length} niches
-                </Text>
-              </View>
-            </View>
-
-            <Text style={styles.title}>Explore by Category</Text>
-            <Text style={styles.subtitle}>
-              Jump straight into curated reel presets tailored to your content
-              niche and occasion.
-            </Text>
-
-            <View style={styles.searchWrap}>
-              <Search size={16} color="#94a3b8" />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search categories (e.g. Trends, Food, Products)..."
-                placeholderTextColor="#94a3b8"
-                style={styles.searchInput}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void loadData();
+                }}
+                tintColor="#7c3aed"
               />
-              {searchQuery.length > 0 && (
-                <Pressable onPress={() => setSearchQuery("")}>
-                  <X size={15} color="#71717a" />
-                </Pressable>
-              )}
-            </View>
-          </LinearGradient>
+            }
+          >
+            <LinearGradient
+              colors={[
+                "rgba(124, 58, 237, 0.12)",
+                "rgba(225, 29, 72, 0.08)",
+                "#ffffff",
+              ]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.heroCard}
+            >
+              <View style={styles.badgeRow}>
+                <View style={styles.catBadge}>
+                  <LayoutGrid size={12} color="#7c3aed" />
+                  <Text style={styles.catBadgeText}>All Categories</Text>
+                </View>
+                <View style={styles.countPill}>
+                  <Text style={styles.countPillText}>
+                    {filteredCategories.length} niches
+                  </Text>
+                </View>
+              </View>
 
-          {filteredCategories.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <LayoutGrid size={32} color="#cbd5e1" />
-              <Text style={styles.emptyTitle}>No matching categories</Text>
-              <Text style={styles.emptySub}>
-                Try another keyword or clear your search to see all niches.
+              <Text style={styles.title}>Explore by Category</Text>
+              <Text style={styles.subtitle}>
+                Jump straight into curated reel presets tailored to your content
+                niche and occasion.
               </Text>
-              <Pressable
-                onPress={() => setSearchQuery("")}
-                style={styles.emptyBtn}
-              >
-                <Text style={styles.emptyBtnText}>Show All Categories</Text>
-              </Pressable>
-            </View>
-          ) : (
-          <View style={styles.grid}>
-            {filteredCategories.map((cat, idx) => {
-              const count =
-                countsByCategory.get(cat.target_category.trim().toLowerCase()) ??
-                0;
-              const accent = cat.accent_color || "#7c3aed";
 
-              return (
-                <ScrollReveal
-                  key={cat.id}
-                  delay={(idx % 2) * 55}
-                  style={styles.cardWrap}
-                >
-                  <Pressable
-                    onPress={() =>
-                      router.push({
-                        pathname: "/(tabs)/templates",
-                        params: { category: cat.target_category },
-                      })
-                    }
-                    style={({ pressed }) => [
-                      styles.card,
-                      { backgroundColor: accent },
-                      pressed && styles.cardPressed,
-                    ]}
-                  >
-                  <LinearGradient
-                    colors={[`${accent}ee`, "#0f172a"]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-
-                  {!!cat.thumbnail_url && (
-                    <Image
-                      source={{ uri: cat.thumbnail_url }}
-                      style={StyleSheet.absoluteFill}
-                      resizeMode="cover"
-                    />
-                  )}
-
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={[
-                      "rgba(0,0,0,0.10)",
-                      "rgba(0,0,0,0.32)",
-                      "rgba(0,0,0,0.85)",
-                    ]}
-                    locations={[0, 0.45, 1]}
-                    style={StyleSheet.absoluteFill}
-                  />
-
-                  <View style={styles.footer}>
-                    <View style={styles.footerCopy}>
-                      <Text style={styles.catLabel} numberOfLines={1}>
-                        {cat.label}
-                      </Text>
-                      {count > 0 ? (
-                        <Text style={styles.catCount} numberOfLines={1}>
-                          {count} {count === 1 ? "Template" : "Templates"}
-                        </Text>
-                      ) : (
-                        <View style={styles.comingSoonRow}>
-                          <Sparkles size={10} color="#fcd34d" />
-                          <Text style={styles.catCount} numberOfLines={1}>
-                            Coming Soon
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <View style={styles.arrowCircle}>
-                      <ArrowRight size={13} color="#020617" />
-                    </View>
-                  </View>
+              <View style={styles.searchWrap}>
+                <Search size={16} color="#94a3b8" />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder="Search categories (e.g. Trends, Food, Products)..."
+                  placeholderTextColor="#94a3b8"
+                  style={styles.searchInput}
+                />
+                {searchQuery.length > 0 && (
+                  <Pressable onPress={() => setSearchQuery("")}>
+                    <X size={15} color="#71717a" />
                   </Pressable>
-                </ScrollReveal>
-              );
-            })}
-          </View>
-          )}
+                )}
+              </View>
+            </LinearGradient>
+
+            {filteredCategories.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <LayoutGrid size={32} color="#cbd5e1" />
+                <Text style={styles.emptyTitle}>No matching categories</Text>
+                <Text style={styles.emptySub}>
+                  Try another keyword or clear your search to see all niches.
+                </Text>
+                <Pressable
+                  onPress={() => setSearchQuery("")}
+                  style={styles.emptyBtn}
+                >
+                  <Text style={styles.emptyBtnText}>Show All Categories</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.grid}>
+                {filteredCategories.map((cat, idx) => {
+                  const count =
+                    countsByCategory.get(cat.target_category.trim().toLowerCase()) ??
+                    0;
+                  const accent = cat.accent_color || "#7c3aed";
+
+                  return (
+                    <ScrollReveal
+                      key={cat.id}
+                      delay={(idx % 2) * 55}
+                      style={styles.cardWrap}
+                    >
+                      <Pressable
+                        onPress={() =>
+                          router.push({
+                            pathname: "/(tabs)/templates",
+                            params: { category: cat.target_category },
+                          })
+                        }
+                        style={({ pressed }) => [
+                          styles.card,
+                          { backgroundColor: accent },
+                          pressed && styles.cardPressed,
+                        ]}
+                      >
+                        <LinearGradient
+                          colors={[`${accent}ee`, "#0f172a"]}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 1 }}
+                          style={StyleSheet.absoluteFill}
+                        />
+
+                        {!!cat.thumbnail_url && (
+                          <Image
+                            source={{ uri: cat.thumbnail_url }}
+                            style={StyleSheet.absoluteFill}
+                            resizeMode="cover"
+                          />
+                        )}
+
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={[
+                            "rgba(0,0,0,0.10)",
+                            "rgba(0,0,0,0.32)",
+                            "rgba(0,0,0,0.85)",
+                          ]}
+                          locations={[0, 0.45, 1]}
+                          style={StyleSheet.absoluteFill}
+                        />
+
+                        <View style={styles.footer}>
+                          <View style={styles.footerCopy}>
+                            <Text style={styles.catLabel} numberOfLines={1}>
+                              {cat.label}
+                            </Text>
+                            {count > 0 ? (
+                              <Text style={styles.catCount} numberOfLines={1}>
+                                {count} {count === 1 ? "Template" : "Templates"}
+                              </Text>
+                            ) : (
+                              <View style={styles.comingSoonRow}>
+                                <Sparkles size={10} color="#fcd34d" />
+                                <Text style={styles.catCount} numberOfLines={1}>
+                                  Coming Soon
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+
+                          <View style={styles.arrowCircle}>
+                            <ArrowRight size={13} color="#020617" />
+                          </View>
+                        </View>
+                      </Pressable>
+                    </ScrollReveal>
+                  );
+                })}
+              </View>
+            )}
           </ScrollView>
         </ScrollRevealProvider>
       )}

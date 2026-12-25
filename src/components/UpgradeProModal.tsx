@@ -178,7 +178,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({
     if (!plan?.razorpayConfigured) {
       Alert.alert(
         "Billing Setup Pending",
-        "Online payment checkout is being configured. Contact support@clipstoreel.com if you need immediate Pro credits.",
+        "Online payment checkout is being configured. Contact info@inteleraai.com if you need immediate Pro credits.",
       );
       return;
     }

@@ -72,6 +72,13 @@ interface TemplateCardProps {
   onPress: () => void;
 }
 
+export function subscribeCardPreview(listener: (activeId: string | null) => void) {
+  previewListeners.add(listener);
+  return () => {
+    previewListeners.delete(listener);
+  };
+}
+
 export const TemplateCard: React.FC<TemplateCardProps> = ({
   item,
   variant = "featured",
@@ -85,7 +92,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   const gradId = `playGrad-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isVideoReady, setIsVideoReady] = useState(false);
-  const [previewMuted, setPreviewMuted] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(true);
   const thumbnailUri = resolveMediaUri(item.thumbnail) ?? item.thumbnail;
   const previewUri = resolveMediaUri(item.previewVideo);
 

@@ -2,24 +2,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Canvas, Picture, Skia, type SkImage } from "@shopify/react-native-skia";
-import type { SharedValue } from "react-native-reanimated";
 import { drawTemplateFrame } from "../../engine/drawTemplateFrame";
 import { loadVacchindiammaFlower } from "../../engine/legacy/vacchindiammaFlower";
 import { getV1ActiveMediaAtFrame } from "../../engine/v1/v1SceneDispatcher";
 import { getVideoSourceTimeSeconds } from "../../features/editor/mediaTiming";
 import { isVideoMedia, resolveMediaUri } from "../../services/media";
 import { useSkiaFontsLoaded } from "../../engine/skiaFonts";
-import { useStills, VideoSource } from "./LayerFrameRendererV2";
+import { useStills } from "./LayerFrameRendererV2";
+import {
+  readFrameValue,
+  VideoSource,
+  type FrameHolders,
+} from "./PreviewVideoSource";
 
-function readVideoFrame(
-  frames: Map<string, SharedValue<SkImage | null>>,
-  id: string,
-) {
-  try {
-    return frames.get(id)?.value ?? null;
-  } catch {
-    return null;
-  }
+function readVideoFrame(frames: FrameHolders, id: string) {
+  return readFrameValue(frames.get(id));
 }
 
 type Props = {
@@ -49,7 +46,7 @@ export default function PreviewV1({
   const fontsLoaded = useSkiaFontsLoaded();
   void fontsLoaded;
   const [flowerImage, setFlowerImage] = useState<SkImage | null>(null);
-  const [frames] = useState(() => new Map<string, SharedValue<SkImage | null>>());
+  const [frames] = useState<FrameHolders>(() => new Map());
 
   const resolvedFeatureUri = useMemo(
     () =>
@@ -60,7 +57,7 @@ export default function PreviewV1({
   );
   const featureIsVideo = Boolean(
     resolvedFeatureUri &&
-      (isVideoMedia(resolvedFeatureUri) || Boolean(spec.featureVideo)),
+    (isVideoMedia(resolvedFeatureUri) || Boolean(spec.featureVideo)),
   );
 
   const fixedAssets = useMemo(
@@ -111,18 +108,18 @@ export default function PreviewV1({
     for (const req of activeRequests) {
       activeById.set(req.id, req.sourceFrame);
     }
-
     const out: Array<{ id: string; uri: string; active: boolean; startMs: number }> = [];
 
     if (resolvedFeatureUri && featureIsVideo) {
       const srcFrame = activeById.get("feature");
-      if (srcFrame === undefined) return out;
-      out.push({
-        id: "feature",
-        uri: resolvedFeatureUri,
-        active: true,
-        startMs: (srcFrame / Math.max(1, spec.fps)) * 1000,
-      });
+      if (srcFrame !== undefined) {
+        out.push({
+          id: "feature",
+          uri: resolvedFeatureUri,
+          active: true,
+          startMs: (srcFrame / Math.max(1, spec.fps)) * 1000,
+        });
+      }
     }
 
     for (const asset of fixedAssets) {
@@ -146,9 +143,9 @@ export default function PreviewV1({
       const rawTrim = mediaTrimRanges[slotIndex];
       const trimRange = rawTrim
         ? {
-            trimStartMs: rawTrim.trimStartMs ?? 0,
-            trimEndMs: rawTrim.trimEndMs ?? null,
-          }
+          trimStartMs: rawTrim.trimStartMs ?? 0,
+          trimEndMs: rawTrim.trimEndMs ?? null,
+        }
         : null;
       out.push({
         id,

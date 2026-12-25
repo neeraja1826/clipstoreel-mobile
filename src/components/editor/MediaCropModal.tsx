@@ -1,14 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
   Modal,
-  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
+} from "react-native-gesture-handler";
 import Slider from "@react-native-community/slider";
 import { LinearGradient } from "expo-linear-gradient";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
@@ -36,6 +42,8 @@ type Props = {
 const VIEW_WIDTH = 225;
 const VIEW_HEIGHT = 400;
 
+type CropOffset = { x: number; y: number };
+
 export default function MediaCropModal({
   visible,
   uri,
@@ -52,7 +60,6 @@ export default function MediaCropModal({
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [processing, setProcessing] = useState(false);
-  const dragStartRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
     if (!visible || !uri) return;
@@ -78,46 +85,86 @@ export default function MediaCropModal({
     };
   }, [imageSize]);
 
-  const clampOffset = (x: number, y: number, nextZoom = zoom) => {
-    const width = baseDimensions.width * nextZoom;
-    const height = baseDimensions.height * nextZoom;
-    const maxX = Math.max(0, (width - VIEW_WIDTH) / 2);
-    const maxY = Math.max(0, (height - VIEW_HEIGHT) / 2);
-    return {
-      x: Math.max(-maxX, Math.min(maxX, x)),
-      y: Math.max(-maxY, Math.min(maxY, y)),
-    };
-  };
+  const zoomRef = useRef(zoom);
+  const offsetRef = useRef(offset);
+  const dimensionsRef = useRef(baseDimensions);
+  const panStartOffsetRef = useRef<CropOffset>(offset);
+  const pinchStartZoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  offsetRef.current = offset;
+  dimensionsRef.current = baseDimensions;
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          dragStartRef.current = offset;
-        },
-        onPanResponderMove: (_, gesture) => {
-          setOffset(
-            clampOffset(
-              dragStartRef.current.x + gesture.dx,
-              dragStartRef.current.y + gesture.dy,
-            ),
-          );
-        },
-      }),
-    [baseDimensions, zoom, offset],
+  const clampOffset = useCallback(
+    (x: number, y: number, nextZoom = zoomRef.current) => {
+      const width = dimensionsRef.current.width * nextZoom;
+      const height = dimensionsRef.current.height * nextZoom;
+      const maxX = Math.max(0, (width - VIEW_WIDTH) / 2);
+      const maxY = Math.max(0, (height - VIEW_HEIGHT) / 2);
+      return {
+        x: Math.max(-maxX, Math.min(maxX, x)),
+        y: Math.max(-maxY, Math.min(maxY, y)),
+      };
+    },
+    [],
   );
 
+  const panGesture = usePanGesture({
+    runOnJS: true,
+    maxPointers: 1,
+    onBegin: () => {
+      panStartOffsetRef.current = offsetRef.current;
+    },
+    onUpdate: ({ translationX, translationY }) => {
+      const nextOffset = clampOffset(
+        panStartOffsetRef.current.x + translationX,
+        panStartOffsetRef.current.y + translationY,
+      );
+      offsetRef.current = nextOffset;
+      setOffset(nextOffset);
+    },
+  });
+
+  const pinchGesture = usePinchGesture({
+    runOnJS: true,
+    onBegin: () => {
+      pinchStartZoomRef.current = zoomRef.current;
+    },
+    onUpdate: ({ scale }) => {
+      const nextZoom = Math.max(
+        1,
+        Math.min(3, pinchStartZoomRef.current * scale),
+      );
+      const nextOffset = clampOffset(
+        offsetRef.current.x,
+        offsetRef.current.y,
+        nextZoom,
+      );
+      zoomRef.current = nextZoom;
+      offsetRef.current = nextOffset;
+      setZoom(nextZoom);
+      setOffset(nextOffset);
+    },
+  });
+
+  const cropGesture = useSimultaneousGestures(panGesture, pinchGesture);
+
   const reset = () => {
+    zoomRef.current = 1;
+    offsetRef.current = { x: 0, y: 0 };
     setZoom(1);
     setOffset({ x: 0, y: 0 });
   };
 
   const stepZoom = (delta: number) => {
-    const next = Math.max(1, Math.min(3, Number((zoom + delta).toFixed(2))));
+    const next = Math.max(
+      1,
+      Math.min(3, Number((zoomRef.current + delta).toFixed(2))),
+    );
+    const nextOffset = clampOffset(offsetRef.current.x, offsetRef.current.y, next);
+    zoomRef.current = next;
+    offsetRef.current = nextOffset;
     setZoom(next);
-    setOffset((current) => clampOffset(current.x, current.y, next));
+    setOffset(nextOffset);
   };
 
   const applyCrop = async () => {
@@ -187,13 +234,13 @@ export default function MediaCropModal({
               </LinearGradient>
               <View style={styles.headerTextWrap}>
                 <View style={styles.titleRow}>
-                  <Text style={styles.title}>Adjust Frame</Text>
+                  <Text style={styles.title}>Crop & Frame (9:16)</Text>
                   <View style={styles.slotBadge}>
                     <Text style={styles.slotBadgeText}>Slot {slotNumber}</Text>
                   </View>
                 </View>
                 <Text style={styles.subtitle}>
-                  Drag photo to fit portrait 9:16 Reels
+                  Drag to pan, pinch or slide to zoom
                 </Text>
               </View>
             </View>
@@ -210,49 +257,50 @@ export default function MediaCropModal({
             <View style={styles.landscapeNotice}>
               <Sparkles size={14} color="#d97706" />
               <Text style={styles.landscapeNoticeText}>
-                Wide photo detected — drag to keep your subject centered.
+                Wide photo detected. Slide left or right to keep your subject centered.
               </Text>
             </View>
           )}
 
           {/* 9:16 Crop Stage with Rule-of-Thirds Overlay */}
           <View style={styles.stageOuter}>
-            <View style={styles.cropStage}>
-              {!!uri && (
-                <Image
-                  source={{ uri }}
-                  resizeMode="cover"
-                  style={[
-                    styles.cropImage,
-                    {
-                      width: baseDimensions.width * zoom,
-                      height: baseDimensions.height * zoom,
-                      transform: [
-                        { translateX: offset.x },
-                        { translateY: offset.y },
-                      ],
-                    },
-                  ]}
-                />
-              )}
+            <GestureHandlerRootView style={styles.cropStage}>
+              <GestureDetector gesture={cropGesture}>
+                <View style={StyleSheet.absoluteFill} collapsable={false}>
+                  {!!uri && (
+                    <Image
+                      source={{ uri }}
+                      resizeMode="cover"
+                      style={[
+                        styles.cropImage,
+                        {
+                          width: baseDimensions.width * zoom,
+                          height: baseDimensions.height * zoom,
+                          transform: [
+                            { translateX: offset.x },
+                            { translateY: offset.y },
+                          ],
+                        },
+                      ]}
+                    />
+                  )}
 
-              {/* Rule of thirds 3x3 grid overlay */}
-              <View style={styles.gridOverlay} pointerEvents="none">
-                <View style={[styles.gridLineV, { left: "33.33%" }]} />
-                <View style={[styles.gridLineV, { left: "66.66%" }]} />
-                <View style={[styles.gridLineH, { top: "33.33%" }]} />
-                <View style={[styles.gridLineH, { top: "66.66%" }]} />
-              </View>
+                  <View style={styles.gridOverlay} pointerEvents="none">
+                    <View style={[styles.gridLineV, { left: "33.33%" }]} />
+                    <View style={[styles.gridLineV, { left: "66.66%" }]} />
+                    <View style={[styles.gridLineH, { top: "33.33%" }]} />
+                    <View style={[styles.gridLineH, { top: "66.66%" }]} />
+                  </View>
 
-              {/* Subtle drag hint pill */}
-              <View style={styles.dragHintPill} pointerEvents="none">
-                <Move size={10} color="#ffffff" />
-                <Text style={styles.dragHintText}>Drag to pan</Text>
-              </View>
+                  <View style={styles.dragHintPill} pointerEvents="none">
+                    <Move size={10} color="#ffffff" />
+                    <Text style={styles.dragHintText}>Drag to pan</Text>
+                  </View>
 
-              <View {...panResponder.panHandlers} style={StyleSheet.absoluteFill} />
-              <View style={styles.frameBorder} pointerEvents="none" />
-            </View>
+                  <View style={styles.frameBorder} pointerEvents="none" />
+                </View>
+              </GestureDetector>
+            </GestureHandlerRootView>
           </View>
 
           {/* Zoom Controls */}
@@ -271,8 +319,15 @@ export default function MediaCropModal({
               step={0.05}
               value={zoom}
               onValueChange={(value) => {
+                const nextOffset = clampOffset(
+                  offsetRef.current.x,
+                  offsetRef.current.y,
+                  value,
+                );
+                zoomRef.current = value;
+                offsetRef.current = nextOffset;
                 setZoom(value);
-                setOffset((current) => clampOffset(current.x, current.y, value));
+                setOffset(nextOffset);
               }}
               minimumTrackTintColor="#f43f5e"
               maximumTrackTintColor="#e4e4e7"

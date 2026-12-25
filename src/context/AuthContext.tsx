@@ -211,51 +211,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   };
 
+  const googleAuthInFlightRef = useRef(false);
+
   const signInWithGoogle = async () => {
-    const redirectTo = Linking.createURL("auth/callback", {
-      scheme: "clipstoreel",
-    });
+    if (googleAuthInFlightRef.current) return;
+    googleAuthInFlightRef.current = true;
+    try {
+      const redirectTo = Linking.createURL("auth/callback", {
+        scheme: "clipstoreel",
+      });
 
-    const { data, error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo,
-        skipBrowserRedirect: true,
-        queryParams: {
-          prompt: "select_account",
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
         },
-      },
-    });
+      });
 
-    if (error) throw error;
-    if (!data.url) throw new Error("Google authentication URL missing.");
+      if (error) throw error;
+      if (!data.url) throw new Error("Google authentication URL missing.");
 
-    const result = await WebBrowser.openAuthSessionAsync(
-      data.url,
-      redirectTo,
-    );
+      const result = await WebBrowser.openAuthSessionAsync(
+        data.url,
+        redirectTo,
+      );
 
-    if (result.type !== "success") return;
+      if (result.type !== "success") return;
 
-    const { queryParams } = Linking.parse(result.url);
+      const { queryParams } = Linking.parse(result.url);
 
-    const oauthError =
-      queryParams?.error_description ?? queryParams?.error;
+      const oauthError =
+        queryParams?.error_description ?? queryParams?.error;
 
-    if (oauthError) {
-      throw new Error(String(oauthError));
+      if (oauthError) {
+        throw new Error(String(oauthError));
+      }
+
+      const code = queryParams?.code;
+
+      if (!code || typeof code !== "string") {
+        throw new Error("Authorization code not received.");
+      }
+
+      const { error: exchangeError } =
+        await supabase.auth.exchangeCodeForSession(code);
+
+      if (exchangeError) throw exchangeError;
+    } finally {
+      googleAuthInFlightRef.current = false;
     }
-
-    const code = queryParams?.code;
-
-    if (!code || typeof code !== "string") {
-      throw new Error("Authorization code not received.");
-    }
-
-    const { error: exchangeError } =
-      await supabase.auth.exchangeCodeForSession(code);
-
-    if (exchangeError) throw exchangeError;
   };
 
   const signOut = async () => {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { subscribeCardPreview } from "./TemplateCard";
 import { useFocusEffect } from "expo-router";
 import {
   Animated as RNAnimated,
@@ -257,6 +258,14 @@ export const HeroThemeSpotlight: React.FC<HeroThemeSpotlightProps> = ({
 }) => {
   const [step, setStep] = useState(0);
   const [isMuted, setIsMuted] = useState(true);
+
+  useEffect(() => {
+    return subscribeCardPreview((activeId) => {
+      if (activeId !== null) {
+        setIsMuted(true);
+      }
+    });
+  }, []);
   const [delayElapsed, setDelayElapsed] = useState(false);
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -337,29 +346,32 @@ export const HeroThemeSpotlight: React.FC<HeroThemeSpotlightProps> = ({
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponderCapture: (_e, g) =>
-          total > 1 && Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy),
+          total > 1 && Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy) * 0.8,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
           setIsDragging(true);
           dragStartPosRef.current = stepRef.current;
           pos.value = stepRef.current;
         },
         onPanResponderMove: (_e, g) => {
-          pos.value = dragStartPosRef.current - g.dx / 92;
+          pos.value = dragStartPosRef.current - g.dx / 140;
         },
         onPanResponderRelease: (_e, g) => {
           setIsDragging(false);
           let target = Math.round(pos.value);
-          if (g.vx < -0.35 || g.dx < -32) {
-            target = dragStartPosRef.current + 1;
-          } else if (g.vx > 0.35 || g.dx > 32) {
-            target = dragStartPosRef.current - 1;
+          if (target === dragStartPosRef.current) {
+            if (g.vx < -0.35 || g.dx < -32) {
+              target = dragStartPosRef.current + 1;
+            } else if (g.vx > 0.35 || g.dx > 32) {
+              target = dragStartPosRef.current - 1;
+            }
           }
           setStep(target);
           stepRef.current = target;
           pos.value = withSpring(target, {
-            damping: 20,
-            stiffness: 190,
-            mass: 0.85,
+            damping: 24,
+            stiffness: 220,
+            mass: 0.7,
           });
         },
         onPanResponderTerminate: () => {

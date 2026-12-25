@@ -749,6 +749,123 @@ function drawMarvelRush(canvas: SkiaCanvas, ctx: CustomV1DrawContext) {
   }
 }
 
+// 27b. vacchindiamma
+function drawVacchindiamma(canvas: SkiaCanvas, ctx: CustomV1DrawContext) {
+  const { frame, images, fixedMediaImages } = ctx;
+  const { width: w, height: h } = ctx.spec;
+  const s = w / 1080;
+  clearBg(canvas, w, h, "#000000");
+
+  const COLLAGE_END = 264;
+  if (frame < COLLAGE_END) {
+    const halfW = w * 0.5;
+    const halfH = h * 0.5;
+    const quads = [
+      { start: 0, slot: 0, x: 0, y: 0 },
+      { start: 30, slot: 1, x: halfW, y: 0 },
+      { start: 60, slot: 2, x: 0, y: halfH },
+      { start: 90, slot: 3, x: halfW, y: halfH },
+    ];
+    for (const q of quads) {
+      if (frame < q.start) continue;
+      const lf = frame - q.start;
+      const opacity = clamp(lf / 10, 0, 1);
+      const drift = lerp(1.06, 1.0, clamp(lf / (COLLAGE_END - q.start), 0, 1));
+      drawCoverImage(canvas, getImageAt(images, q.slot), q.x, q.y, halfW, halfH, {
+        opacity,
+        scale: drift,
+      });
+    }
+
+    const flower =
+      fixedMediaImages?.["flower.png"] ?? fixedMediaImages?.["/flower.png"];
+    if (flower) {
+      const fSize = 250 * s;
+      const fSpring = easeOutCubic(clamp(frame / 14, 0, 1));
+      const fBreath = 1 + Math.sin(frame * 0.08) * 0.025;
+      const fRot = Math.sin(frame * 0.05) * 3.5;
+      drawCoverImage(
+        canvas,
+        flower,
+        (w - fSize) * 0.5,
+        (h - fSize) * 0.5,
+        fSize,
+        fSize,
+        {
+          scale: fSpring * fBreath,
+          rotateDeg: fRot,
+        },
+      );
+    }
+
+    if (frame >= COLLAGE_END - 9) {
+      const preDropFlash = interpolateRange(
+        frame,
+        [COLLAGE_END - 9, COLLAGE_END],
+        [0, 0.85],
+      );
+      drawScreenFlash(canvas, w, h, "#FB923C", preDropFlash, true);
+    }
+    return;
+  }
+
+  const slides = [
+    { start: 264, end: 297, slot: 4 },
+    { start: 297, end: 330, slot: 5 },
+    { start: 330, end: 369, slot: 6 },
+    { start: 369, end: 507, slot: 7 },
+  ];
+  let idx = 0;
+  for (let i = slides.length - 1; i >= 0; i--) {
+    if (frame >= slides[i].start) {
+      idx = i;
+      break;
+    }
+  }
+  const active = slides[idx];
+  const lf = frame - active.start;
+  const dur = active.end - active.start;
+  const phase = idx * 2.1 + 0.5;
+  const floatX = Math.sin(lf * 0.12 + phase) * 10 * s;
+  const floatY = Math.cos(lf * 0.1 + phase) * 8 * s;
+  const rotZ = Math.sin(lf * 0.09 + phase) * 0.7;
+  const slideScale = lerp(1.08, 1.03, clamp(lf / dur, 0, 1));
+  const endFadeOut =
+    frame >= 490 ? interpolateRange(frame, [490, 507], [1, 0]) : 1;
+
+  if (lf < 14) {
+    const prevSlot = idx === 0 ? 3 : slides[idx - 1].slot;
+    const dissolve = clamp(lf / 14, 0, 1);
+    drawCoverImage(canvas, getImageAt(images, prevSlot), 0, 0, w, h, {
+      opacity: (1 - dissolve) * endFadeOut,
+    });
+    drawCoverImage(canvas, getImageAt(images, active.slot), 0, 0, w, h, {
+      opacity: dissolve * endFadeOut,
+      scale: slideScale,
+      translateX: floatX,
+      translateY: floatY,
+      rotateDeg: rotZ,
+    });
+  } else {
+    drawCoverImage(canvas, getImageAt(images, active.slot), 0, 0, w, h, {
+      opacity: endFadeOut,
+      scale: slideScale,
+      translateX: floatX,
+      translateY: floatY,
+      rotateDeg: rotZ,
+    });
+  }
+
+  if (lf < 20) {
+    const lightOp = interpolateRange(lf, [0, 3, 20], [0.55, 0.7, 0]);
+    drawScreenFlash(canvas, w, h, "#F59E0B", lightOp * endFadeOut, true);
+  }
+  if (idx < slides.length - 1 && frame >= active.end - 5) {
+    const preWarmth = interpolateRange(frame, [active.end - 5, active.end], [0, 0.6]);
+    drawScreenFlash(canvas, w, h, "#FB923C", preWarmth * endFadeOut, true);
+  }
+}
+
 // 28. othayadi
 function drawOthayadi(canvas: SkiaCanvas, ctx: CustomV1DrawContext) {
   const { spec, frame, images } = ctx;
@@ -967,6 +1084,7 @@ export const CUSTOM_V1_RENDERERS_B: Record<
   "neeti-mullai": drawNeetiMullai,
   lik: drawLik,
   "marvel-rush": drawMarvelRush,
+  vacchindiamma: drawVacchindiamma,
   othayadi: drawOthayadi,
   "hindi-ishq-hai": drawHindiIshqHai,
   "aise-kyun-trend": drawAiseKyunTrend,

@@ -2,15 +2,19 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import {
-  Canvas, Picture, Skia, useVideo, type SkImage,
+  Canvas, Picture, Skia, type SkImage,
 } from "@shopify/react-native-skia";
-import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import {
   drawLayerTemplateFrame, isLayerMediaVideo, isLayerOverlayVideo,
 } from "../../engine/drawLayerTemplateFrame";
 import type { LayerSpecV2, TemplateSpecV2 } from "../../engine/templateSpecV2";
 import { useSkiaFontsLoaded } from "../../engine/skiaFonts";
 import { resolveMediaUri } from "../../services/media";
+import {
+  readFrameValue,
+  VideoSource,
+  type FrameHolders,
+} from "./PreviewVideoSource";
 
 type Trim = { trimStartMs?: number | null; trimEndMs?: number | null } | null;
 type Props = {
@@ -23,9 +27,11 @@ type Props = {
   playing: boolean;
   seekToken: string;
 };
-type Frames = Map<string, SharedValue<SkImage | null>>;
+type Frames = FrameHolders;
 
 const clean = (uri: string) => uri.replace(/(?:#|%23)(video|image)$/i, "");
+
+export { VideoSource };
 
 // Phone photos are far larger than the preview needs
 function shrink(image: SkImage | null, max = 1920) {
@@ -62,24 +68,6 @@ export function useStills(uris: (string | null)[]) {
     return () => { alive = false; };
   }, [key]);
   return images;
-}
-
-export function VideoSource({ id, uri, active, startMs, playing, seekToken, frames }: {
-  id: string; uri: string; active: boolean; startMs: number;
-  playing: boolean; seekToken: string; frames: Frames;
-}) {
-  const paused = useSharedValue(true);
-  const seek = useSharedValue<number | null>(null);
-  const { currentFrame } = useVideo(clean(uri), { paused, seek, volume: 0 });
-  useEffect(() => { paused.value = !(playing && active); }, [playing, active, paused]);
-  // While paused, follow the slider. While playing, seek only on entry or a user seek.
-  const target = playing ? (active ? 0 : -1) : Math.round(startMs);
-  useEffect(() => { seek.value = startMs; }, [active, seekToken, target, seek]);
-  useEffect(() => {
-    frames.set(id, currentFrame);
-    return () => { frames.delete(id); };
-  }, [id, currentFrame, frames]);
-  return null;
 }
 
 export default function LayerFrameRendererV2({
@@ -123,11 +111,8 @@ export default function LayerFrameRendererV2({
   if (width > 0) {
     const videoImages = new Map<string, SkImage>();
     frames.forEach((value, id) => {
-      try {
-        if (value.value) videoImages.set(id, value.value);
-      } catch {
-        // A video source can release its frame while the preview is redrawing.
-      }
+      const image = readFrameValue(value);
+      if (image) videoImages.set(id, image);
     });
     const overlayImages = new Map<string, SkImage>();
     overlays.forEach((l, i) => {

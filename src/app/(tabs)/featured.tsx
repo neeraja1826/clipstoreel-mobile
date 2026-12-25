@@ -142,7 +142,6 @@ export default function FeaturedScreen() {
         </View>
 
         <View style={styles.headerRight}>
-          <UserAccountMenu compact />
           <Pressable
             onPress={() => setStudioModalOpen(true)}
             style={styles.studioPill}
@@ -150,6 +149,7 @@ export default function FeaturedScreen() {
             <Text style={styles.studioPillText}>Studio</Text>
             <ArrowRight size={12} color="#ffffff" />
           </Pressable>
+          <UserAccountMenu compact />
         </View>
       </View>
 

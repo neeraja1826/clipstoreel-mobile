@@ -262,7 +262,7 @@ export default function ProfileScreen() {
           <Text style={styles.sectionLabel}>SUPPORT</Text>
           <View style={styles.menuCard}>
             <Pressable
-              onPress={() => Linking.openURL("mailto:support@clipstoreel.com")}
+              onPress={() => Linking.openURL("mailto:info@inteleraai.com")}
               style={styles.menuRow}
             >
               <View style={[styles.menuIcon, { backgroundColor: "#eef2ff" }]}>
@@ -270,7 +270,7 @@ export default function ProfileScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.menuTitle}>Email Support</Text>
-                <Text style={styles.menuSub}>support@clipstoreel.com</Text>
+                <Text style={styles.menuSub}>info@inteleraai.com</Text>
               </View>
               <ArrowRight size={15} color="#a1a1aa" />
             </Pressable>
@@ -291,7 +291,7 @@ export default function ProfileScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.menuTitle}>WhatsApp Support</Text>
                 <Text style={styles.menuSub}>
-                  +91 89715 14548 • Fast creator help
+                  Chat with our support team
                 </Text>
               </View>
               <ArrowRight size={15} color="#a1a1aa" />

@@ -27,7 +27,7 @@ export async function pickMedia(
 
   if (result.canceled) return [];
 
-  return result.assets.map((asset) => {
+  return result.assets.slice(0, selectionLimit).map((asset) => {
     const type = asset.type === "video" ? "video" : "image";
     return {
       id: asset.assetId ?? asset.uri,

@@ -178,7 +178,6 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
         </View>
 
         <View style={styles.headerRight}>
-          <UserAccountMenu compact />
           <Pressable
             onPress={() => router.push("/(tabs)/templates")}
             style={styles.browsePill}
@@ -186,6 +185,7 @@ export const PricingScreenContent: React.FC<PricingScreenContentProps> = ({
             <Text style={styles.browsePillText}>Browse</Text>
             <ArrowRight size={12} color="#ffffff" />
           </Pressable>
+          <UserAccountMenu compact />
         </View>
       </View>
 

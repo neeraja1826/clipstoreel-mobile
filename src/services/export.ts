@@ -68,6 +68,30 @@ export type ExportResult = {
   bitrate: number;
 };
 
+export type ExportQuality = "4k" | "2k" | "1080p";
+
+const QUALITY_TARGET_WIDTH: Record<ExportQuality, number> = {
+  "4k": 2160,
+  "2k": 1440,
+  "1080p": 1080,
+};
+
+const QUALITY_BITRATE: Record<ExportQuality, number> = {
+  "4k": 18_000_000,
+  "2k": 10_000_000,
+  "1080p": 6_000_000,
+};
+
+function getExportQualityConfig(
+  quality: ExportQuality = "1080p",
+  baseWidth: number,
+  baseHeight: number,
+) {
+  const width = QUALITY_TARGET_WIDTH[quality];
+  const height = Math.round((width * baseHeight) / Math.max(1, baseWidth) / 2) * 2;
+  return { width, height, bitrate: QUALITY_BITRATE[quality] };
+}
+
 type ExportTemplateOptions = ExportAudioSettings & {
   templateId: string;
   title: string;
@@ -76,6 +100,7 @@ type ExportTemplateOptions = ExportAudioSettings & {
   mediaTypes: MediaType[];
   mediaTrimRanges?: (VideoTrimRange | null)[];
   textValues?: Record<string, string>;
+  quality?: ExportQuality;
   onProgress?: (progress: number) => void;
   onJobCreated?: (jobId: string) => void;
 };
@@ -194,11 +219,12 @@ export async function exportTemplate({
   mediaTypes,
   mediaTrimRanges,
   textValues = {},
-  muteVideoAudio = false,
+  muteVideoAudio = true,
   muteMusic = false,
   videoAudioVolume = EXPORT_CONTRACT.audio.defaultVideoVolume,
   musicVolume = EXPORT_CONTRACT.audio.defaultMusicVolume,
   muteAudio = false,
+  quality = "1080p",
   onProgress,
   onJobCreated,
 }: ExportTemplateOptions): Promise<ExportResult> {
@@ -343,6 +369,7 @@ export async function exportTemplate({
       const frameVideoImages = new Map<string, SkImage>();
       const previousFrameImages = [...images];
       const frameOverlayImages = new Map(overlayImages);
+      const fixedMediaImages: Record<string, SkImage | null> = {};
 
       const extractFrameImage = async (
         uri: string,
@@ -366,6 +393,16 @@ export async function exportTemplate({
         if (spec.schemaVersion === 1) {
           const state = getFrameState(spec, timelineFrame);
           if (state) {
+            if (state.cut.fixedMediaSrc) {
+              const fixedUri = resolveMediaUri(state.cut.fixedMediaSrc);
+              if (fixedUri) {
+                fixedMediaImages[state.cut.fixedMediaSrc] = await extractFrameImage(
+                  fixedUri,
+                  state.localFrame / spec.fps,
+                  `${frameDirectory}fixed-${String(frame).padStart(6, "0")}.jpg`,
+                );
+              }
+            }
             const collectTimes = (
               cut: { layout?: Parameters<typeof getLayoutCells>[0]; slotIndex: number; extraSlotIndices?: number[] },
               localFrame: number,
@@ -483,6 +520,7 @@ export async function exportTemplate({
               frame: timelineFrame,
               images: frameImages,
               previousImages: previousFrameImages,
+              fixedMediaImages,
               textValues,
               showWatermark: access.showWatermark,
             });
@@ -550,15 +588,20 @@ export async function exportTemplate({
     await pendingWrite;
     if (writeError) throw writeError;
 
-    const exportProfile = resolveExportProfile(
+    const qualityConfig = getExportQualityConfig(
+      quality,
       spec.width,
       spec.height,
+    );
+    const exportProfile = resolveExportProfile(
+      qualityConfig.width,
+      qualityConfig.height,
       EXPORT_CONTRACT.fps,
     );
 
     let encoded: Awaited<ReturnType<typeof VideoExport.encodeVideo>>;
     try {
-      const encodeAt = (width: number, height: number) => VideoExport.encodeVideo({
+      const encodeAt = (width: number, height: number, bitrate: number) => VideoExport.encodeVideo({
         jobId,
         framePaths,
         audioPath,
@@ -566,7 +609,7 @@ export async function exportTemplate({
         audioSampleRate: EXPORT_CONTRACT.audio.sampleRate,
         audioChannels: EXPORT_CONTRACT.audio.channels,
         audioBitrate: EXPORT_CONTRACT.audio.bitrate,
-        videoAudioVolume: muteAudio ? 0 : videoAudioVolume,
+        videoAudioVolume: 0,
         musicVolume: muteAudio || muteMusic ? 0 : musicVolume,
         limiterThreshold: EXPORT_CONTRACT.audio.limiterThreshold,
         duckingWindowMs: EXPORT_CONTRACT.audio.duckingWindowMs,
@@ -575,16 +618,24 @@ export async function exportTemplate({
         width,
         height,
         fps: exportProfile.fps,
-        bitrate: exportProfile.bitrate,
+        bitrate,
         iFrameIntervalSeconds: exportProfile.iFrameIntervalSeconds,
       });
       try {
-        encoded = await encodeAt(spec.width, spec.height);
+        encoded = await encodeAt(
+          qualityConfig.width,
+          qualityConfig.height,
+          qualityConfig.bitrate,
+        );
       } catch (error) {
         const unsupported = error instanceof Error && error.message.includes("No compatible");
-        if (!unsupported || spec.width <= 1080) throw error;
+        if (!unsupported || qualityConfig.width <= 1080) throw error;
         // This phone cannot encode above 1080p: reuse the rendered frames at 1080p
-        encoded = await encodeAt(1080, Math.round((1080 * spec.height) / spec.width / 2) * 2);
+        encoded = await encodeAt(
+          1080,
+          Math.round((1080 * spec.height) / spec.width / 2) * 2,
+          QUALITY_BITRATE["1080p"],
+        );
       }
     } finally {
       progressListener.remove();

@@ -453,6 +453,52 @@ const MARVEL_RUSH_SPEC: TemplateSpecV1 = {
   ],
 };
 
+// #6b vacchindiamma
+const VACCHINDIAMMA_TEMPLATE = makeV1Template({
+  id: "vacchindiamma",
+  title: "Vacchindiamma",
+  subtitle: "4-Photo Floral Grid to Saree Drops",
+  bpm: "98 BPM",
+  category: "Trends",
+  tag: "Floral Collage",
+  duration: "16.9s",
+  cutsCount: 8,
+  maxSlots: 8,
+  mediaType: "photos",
+  requiredMediaLabel: "8 Photos",
+  thumbnail: "/thumbnails/TTVacchindiamma.png",
+  previewSnippet: "/w4.jpg",
+  previewVideo: "/previews/TT Thumbnails/TTVacchindiamma.mp4",
+  defaultMedia: buildIndexedPngs("vacchindiamma", 8),
+  audioName: "vacchindiamma.mp3",
+  badgeColor: "from-rose-500 via-amber-500 to-orange-500",
+  isFeatured: false,
+  isTrending: true,
+});
+
+const VACCHINDIAMMA_SPEC: TemplateSpecV1 = {
+  schemaVersion: 1,
+  minEngineVersion: 1,
+  fps: 30,
+  width: 1080,
+  height: 1920,
+  id: "vacchindiamma",
+  compositionId: "VacchindiammaComposition",
+  audioSrc: "/audio/vacchindiamma.mp3",
+  baseDurationFrames: 507,
+  muteAudioDefault: false,
+  backgroundColor: "#000000",
+  defaultFlashColor: "#FB923C",
+  fixedMediaAssets: ["/flower.png"],
+  cuts: [
+    { startFrame: 0, endFrame: 264, slotIndex: 0, extraSlotIndices: [1, 2, 3], motion: "static", transitionIn: "cut" },
+    { startFrame: 264, endFrame: 297, slotIndex: 4, motion: "slow-zoom-out", transitionIn: "fade" },
+    { startFrame: 297, endFrame: 330, slotIndex: 5, motion: "slow-zoom-out", transitionIn: "fade" },
+    { startFrame: 330, endFrame: 369, slotIndex: 6, motion: "slow-zoom-out", transitionIn: "fade" },
+    { startFrame: 369, endFrame: 507, slotIndex: 7, motion: "slow-zoom-out", transitionIn: "fade" },
+  ],
+};
+
 // #7 christmas-magic
 const CHRISTMAS_MAGIC_TEMPLATE = makeV1Template({
   id: "christmas-magic",
@@ -1091,6 +1137,7 @@ export const TRENDING_V1_ENTRIES_A: V1TemplateEntry[] = [
   { template: PRODUCT_PROMO_TEMPLATE, spec: PRODUCT_PROMO_SPEC },
   { template: BURN_THE_SHIPS_TEMPLATE, spec: BURN_THE_SHIPS_SPEC },
   { template: MARVEL_RUSH_TEMPLATE, spec: MARVEL_RUSH_SPEC },
+  { template: VACCHINDIAMMA_TEMPLATE, spec: VACCHINDIAMMA_SPEC },
   { template: CHRISTMAS_MAGIC_TEMPLATE, spec: CHRISTMAS_MAGIC_SPEC },
   { template: ZEN_FIVE_TEMPLATE, spec: ZEN_FIVE_SPEC },
   { template: SPELLBOUND_TEMPLATE, spec: SPELLBOUND_SPEC },

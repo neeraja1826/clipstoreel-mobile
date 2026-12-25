@@ -65,21 +65,21 @@ export const EXPORT_CONTRACT = {
 export const EXPORT_QUALITY_LEVELS = [
   {
     quality: "low",
-    profile: "720p",
+    profile: "1080p",
     label: "Low",
-    description: "Fastest export • Smallest file",
+    description: "1080p • Fastest export",
   },
   {
     quality: "medium",
-    profile: "1080p",
+    profile: "2k",
     label: "Medium",
-    description: "Recommended for Instagram Reels",
+    description: "2K • Recommended for Instagram Reels",
   },
   {
     quality: "high",
-    profile: "2k",
+    profile: "4k",
     label: "High",
-    description: "Sharpest result • Slower, larger file",
+    description: "4K • Sharpest result • Slower, larger file",
   },
 ] as const;
 

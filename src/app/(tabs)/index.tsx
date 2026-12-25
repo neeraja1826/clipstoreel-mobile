@@ -20,6 +20,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   ArrowRight,
+  Bell,
   ChevronRight,
   Compass,
   Menu,
@@ -255,7 +256,23 @@ export default function HomeScreen() {
           />
         </View>
 
-        <UserAccountMenu compact />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            onPress={() => router.push("/notifications")}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 16,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: "#f4f4f5",
+            }}
+            accessibilityLabel="Open notifications"
+          >
+            <Bell size={15} color="#18181b" />
+          </Pressable>
+          <UserAccountMenu compact />
+        </View>
       </View>
 
       <ScrollRevealProvider value={revealContextValue}>

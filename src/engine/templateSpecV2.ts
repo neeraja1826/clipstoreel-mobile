@@ -555,9 +555,10 @@ export function validateTemplateSpecV2(
   if (value.textControls !== undefined) {
     if (
       !isRecord(value.textControls) ||
-      typeof value.textControls.heading !== "string" ||
-      (value.textControls.accentColor !== "amber" &&
-        value.textControls.accentColor !== "fuchsia") ||
+      (value.textControls.heading !== undefined &&
+        typeof value.textControls.heading !== "string") ||
+      (value.textControls.accentColor !== undefined &&
+        typeof value.textControls.accentColor !== "string") ||
       !Array.isArray(value.textControls.fields)
     ) {
       return { ok: false, error: "TemplateSpec v2 textControls is invalid." };

@@ -125,6 +125,13 @@ export const UserAccountMenu: React.FC<UserAccountMenuProps> = ({
         onPress={() => setOpen(true)}
         style={({ pressed }) => [
           styles.avatarTrigger,
+          compact && {
+            paddingLeft: 3,
+            paddingRight: 3,
+            paddingVertical: 3,
+            gap: 0,
+            justifyContent: "center",
+          },
           pressed && styles.pressed,
         ]}
       >
@@ -145,16 +152,17 @@ export const UserAccountMenu: React.FC<UserAccountMenuProps> = ({
           </LinearGradient>
         )}
 
-        <View
-          style={[
-            styles.creditBadge,
-            isAdmin
-              ? styles.creditBadgeAdmin
-              : isPaid
-                ? styles.creditBadgePaid
-                : styles.creditBadgeBasic,
-          ]}
-        >
+        {!compact && (
+          <View
+            style={[
+              styles.creditBadge,
+              isAdmin
+                ? styles.creditBadgeAdmin
+                : isPaid
+                  ? styles.creditBadgePaid
+                  : styles.creditBadgeBasic,
+            ]}
+          >
           {isAdmin ? (
             <Shield size={10} color="#7c3aed" />
           ) : isPaid ? (
@@ -173,8 +181,9 @@ export const UserAccountMenu: React.FC<UserAccountMenuProps> = ({
             {isAdmin ? "∞" : `${totalCredits}`}
           </Text>
         </View>
+        )}
 
-        <ChevronDown size={12} color="#94a3b8" />
+        {!compact && <ChevronDown size={12} color="#94a3b8" />}
       </Pressable>
 
       <Modal

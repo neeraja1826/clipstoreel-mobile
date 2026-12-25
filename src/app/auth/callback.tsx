@@ -1,19 +1,26 @@
 import { useEffect } from "react";
 import { ActivityIndicator, Text, View, StyleSheet } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { supabase } from "../../services/supabase";
 
 export default function AuthCallbackScreen() {
+  const { code } = useLocalSearchParams<{ code?: string }>();
+
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(({ data }) => {
+    const finishAuth = async () => {
+      if (code && typeof code === "string") {
+        await supabase.auth.exchangeCodeForSession(code).catch(() => {});
+      }
+      const { data } = await supabase.auth.getSession();
       if (!active) return;
       router.replace(data.session ? "/(tabs)" : "/(auth)/login");
-    });
+    };
+    void finishAuth();
     return () => {
       active = false;
     };
-  }, []);
+  }, [code]);
 
   return (
     <View style={styles.center}>

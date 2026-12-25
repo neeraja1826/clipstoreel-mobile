@@ -1,10 +1,43 @@
-import React from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import React, { useRef } from "react";
+import { Animated, Platform, Pressable, StyleSheet, View } from "react-native";
 import { Tabs } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Crown, Flame, FolderOpen, Home, LayoutGrid } from "lucide-react-native";
 import { useAuth } from "../../context/AuthContext";
 import { APP_THEME } from "../../constants/appTheme";
+
+function PremiumTabButton(props: any) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const { onPressIn, onPressOut, style, children, ...rest } = props;
+  return (
+    <Pressable
+      {...rest}
+      onPressIn={(e) => {
+        Animated.spring(scale, {
+          toValue: 0.9,
+          useNativeDriver: true,
+          speed: 50,
+          bounciness: 6,
+        }).start();
+        onPressIn?.(e);
+      }}
+      onPressOut={(e) => {
+        Animated.spring(scale, {
+          toValue: 1,
+          useNativeDriver: true,
+          speed: 35,
+          bounciness: 10,
+        }).start();
+        onPressOut?.(e);
+      }}
+      style={style}
+    >
+      <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", transform: [{ scale }] }}>
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
@@ -12,7 +45,7 @@ export default function TabsLayout() {
   const isPro = Boolean(
     profile && profile.plan_tier && profile.plan_tier !== "basic",
   );
-  const bottomPad = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 8);
+  const bottomPad = Math.max(insets.bottom, Platform.OS === "ios" ? 10 : 4);
 
   return (
     <Tabs
@@ -20,9 +53,18 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: APP_THEME.colors.activeRose,
         tabBarInactiveTintColor: APP_THEME.colors.inactive,
+        tabBarButton: (props) => <PremiumTabButton {...props} />,
+        tabBarItemStyle: {
+          marginTop: -6,
+        },
+        tabBarLabelStyle: {
+          marginTop: 4,
+        },
         tabBarStyle: {
-          height: APP_THEME.tabBar.height + bottomPad,
-          paddingTop: APP_THEME.tabBar.paddingTop,
+          height: Math.max(50, APP_THEME.tabBar.height - 10) + bottomPad,
+
+          // height: Math.max(44, APP_THEME.tabBar.height - 16) + bottomPad,
+          paddingTop: 2,
           paddingBottom: bottomPad,
           backgroundColor: APP_THEME.colors.tabBackground,
           borderTopWidth: 1,

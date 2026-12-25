@@ -71,7 +71,7 @@ export default function TemplateAudioPanel({
 
   const previewPlayer = useAudioPlayer(
     previewUri ? resolveMediaUri(previewUri) : null,
-    { updateInterval: 100 },
+    { updateInterval: 500 },
   );
   const previewStatus = useAudioPlayerStatus(previewPlayer);
 

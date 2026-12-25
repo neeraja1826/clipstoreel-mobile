@@ -266,7 +266,6 @@ export default function TrendsScreen() {
         </View>
 
         <View style={styles.headerRight}>
-          <UserAccountMenu compact />
           <Pressable
             onPress={() => setStudioModalOpen(true)}
             style={styles.studioPill}
@@ -274,6 +273,7 @@ export default function TrendsScreen() {
             <Text style={styles.studioPillText}>Studio</Text>
             <ArrowRight size={12} color="#ffffff" />
           </Pressable>
+          <UserAccountMenu compact />
         </View>
       </View>
 
